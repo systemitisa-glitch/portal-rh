@@ -69,3 +69,10 @@ Si tu compañero necesita modificar cómo se guarda la información, editar el a
 2. Haz clic derecho sobre el archivo de Excel del Portal RH y dale a **Compartir**.
 3. Agrega el correo de Gmail de tu compañero y asígnale el rol de **Editor**.
 4. Con eso, él podrá entrar al Excel y también ir a la pestaña *Extensiones > Apps Script* para modificar el código del servidor de Google.
+
+### ¿Qué pasa si se cambia el código del servidor (Code.gs)?
+Si alguien modifica el código en Apps Script y hace una nueva implementación (Deploy) que genere un enlace (URL) nuevo, debe hacer lo siguiente para que todos tengan el cambio:
+1. Copiar el nuevo enlace que le dé Google.
+2. Abrir su VS Code y pegar ese enlace en el archivo `.env`.
+3. Guardar el archivo y subirlo a GitHub usando los comandos: `git add .`, `git commit -m "Actualizado enlace de base de datos"`, y `git push`.
+4. Avisar al resto del equipo que hagan un `git pull` para que sus computadoras descarguen el nuevo enlace automáticamente.
