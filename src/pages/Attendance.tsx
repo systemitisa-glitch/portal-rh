@@ -10,8 +10,11 @@ import {
   Plus, 
   Calendar,
   AlertCircle,
-  X
+  X,
+  Fingerprint,
+  MapPin
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { 
   type AttendanceRecord, 
   initialAttendance, 
@@ -158,13 +161,17 @@ export default function Attendance() {
           <p className="text-sm text-slate-500 mt-1">Monitoreo en tiempo real de checadas, retardos y cumplimiento de jornada (LFT).</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Link to="/reloj" className="btn-primary bg-indigo-600 hover:bg-indigo-700">
+            <Fingerprint className="w-4 h-4 mr-2" />
+            Abrir Kiosco Biométrico
+          </Link>
           <button onClick={handleExportCSV} className="btn-outline">
             <Download className="w-4 h-4 mr-2 text-slate-500" />
             Exportar CSV
           </button>
           <button onClick={() => setIsModalOpen(true)} className="btn-primary">
             <Plus className="w-4 h-4 mr-2" />
-            Registrar Checada
+            Checada Manual
           </button>
         </div>
       </div>
@@ -365,8 +372,22 @@ export default function Attendance() {
                         {r.status}
                       </span>
                     </td>
-                    <td className="px-6 py-4 text-right text-xs text-slate-500 italic max-w-xs truncate">
-                      {r.notes || 'Normal'}
+                    <td className="px-6 py-4 text-right text-xs">
+                      <div className="flex items-center justify-end gap-2">
+                        {r.verifiedByFace && (
+                          <span title="Verificado con FaceID" className="p-1 bg-indigo-50 text-indigo-600 rounded">
+                            <Fingerprint className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                        {r.gpsLocation && (
+                          <span title={`Ubicación registrada: ${r.gpsLocation.lat.toFixed(4)}, ${r.gpsLocation.lng.toFixed(4)}`} className="p-1 bg-emerald-50 text-emerald-600 rounded cursor-help">
+                            <MapPin className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                        <span className="text-slate-500 italic max-w-[120px] truncate ml-1">
+                          {r.notes || 'Normal'}
+                        </span>
+                      </div>
                     </td>
                   </tr>
                 ))

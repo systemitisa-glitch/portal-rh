@@ -17,14 +17,16 @@ function setupDatabase() {
   createSheetWithHeaders(ss, 'Empleados', [
     'id', 'name', 'email', 'role', 'department', 'status', 
     'curp', 'rfc', 'nss', 'fecha_ingreso', 'salario_diario', 
-    'turno', 'contacto_emergencia', 'telefono', 'cuenta_bancaria'
+    'turno', 'horario_laboral', 'horario_comida', 'contacto_emergencia', 'telefono', 'cuenta_bancaria',
+    'face_descriptor'
   ], '#1e40af');
 
   // 2. Control de Asistencia y Checador
   createSheetWithHeaders(ss, 'Asistencia', [
     'id', 'empleado_id', 'nombre', 'departamento', 'fecha', 
     'hora_entrada', 'salida_comida', 'entrada_comida', 'hora_salida', 
-    'estatus', 'turno', 'horas_laboradas', 'horas_extras', 'notas'
+    'estatus', 'turno', 'horas_laboradas', 'horas_extras', 'notas',
+    'verificado_face', 'gps_lat', 'gps_lng'
   ], '#047857');
 
   // 3. Incidencias y Permisos
@@ -69,6 +71,11 @@ function setupDatabase() {
     'parametro', 'valor', 'categoria', 'descripcion', 'ultima_actualizacion'
   ], '#475569');
 
+  // 9. Departamentos
+  createSheetWithHeaders(ss, 'Departamentos', [
+    'id', 'nombre_departamento', 'jefe_departamento'
+  ], '#a21caf');
+
   // Eliminar Hoja 1 vacía si existe
   const defaultSheet = ss.getSheetByName('Hoja 1');
   if (defaultSheet && ss.getSheets().length > 1) {
@@ -109,6 +116,19 @@ function seedInitialData(ss) {
       ['EMP-1008', 'Valeria Solís Luna', 'valeria.solis@itisa.com.mx', 'Contadora de Costos', 'Finanzas', 'Permiso', 'SOLV921010MDFLL03', 'SOLV9210101C5', '45920123456', '2021-08-01', 680, 'Mixto (08:30 - 17:30)', 'Gabriel Solís - 55 9988 7766', '55 8877 6655', '072180001234567891 (Banorte)']
     ]);
   }
+
+  const sheetDept = ss.getSheetByName('Departamentos');
+  if (sheetDept && sheetDept.getLastRow() <= 1) {
+    sheetDept.getRange(2, 1, 7, 3).setValues([
+      ['DEP-001', 'Producción', 'Carlos Mendoza Ruiz'],
+      ['DEP-002', 'Mantenimiento', 'Jorge Luis Morales Soto'],
+      ['DEP-003', 'Calidad', 'Diana Laura Ramos Vargas'],
+      ['DEP-004', 'Recursos Humanos', 'María Elena Torres Cruz'],
+      ['DEP-005', 'Logística', 'Alejandro Navarrete Pinto'],
+      ['DEP-006', 'Finanzas', 'Valeria Solís Luna'],
+      ['DEP-007', 'Seguridad Industrial', 'Ana Sofía Castillo Vega']
+    ]);
+  }
 }
 
 // ============================================================================
@@ -120,6 +140,7 @@ function doGet(e) {
   try {
     switch(action) {
       case 'getEmployees': return getSheetDataAsJson('Empleados');
+      case 'getDepartments': return getSheetDataAsJson('Departamentos');
       case 'getAttendance': return getSheetDataAsJson('Asistencia');
       case 'getIncidents': return getSheetDataAsJson('Incidencias');
       case 'getOvertime': return getSheetDataAsJson('Tiempo_Extra');
@@ -190,10 +211,13 @@ function doPost(e) {
         emp.nss || '',
         emp.hireDate || emp.fecha_ingreso || new Date(),
         emp.dailySalary || emp.salario_diario || 0,
-        emp.shift || emp.turno || 'Matutino',
+        emp.shift || emp.turno || 'Diurno',
+        emp.workSchedule || emp.horario_laboral || '',
+        emp.lunchSchedule || emp.horario_comida || '',
         emp.emergencyContact || emp.contacto_emergencia || '',
         emp.phone || emp.telefono || '',
-        emp.bankAccount || emp.cuenta_bancaria || ''
+        emp.bankAccount || emp.cuenta_bancaria || '',
+        emp.faceDescriptor ? JSON.stringify(emp.faceDescriptor) : ''
       ];
 
       if (rowIndex > 0) {
@@ -225,7 +249,10 @@ function doPost(e) {
         r.shift || '',
         r.workHours || 8,
         r.overtimeHours || 0,
-        r.notes || ''
+        r.notes || '',
+        r.verifiedByFace ? 'SÍ' : 'NO',
+        r.gpsLocation ? r.gpsLocation.lat : '',
+        r.gpsLocation ? r.gpsLocation.lng : ''
       ]);
       return createJsonResponse({ ok: true, message: 'Checada registrada en Sheets' });
     }

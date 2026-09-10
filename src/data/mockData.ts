@@ -13,9 +13,12 @@ export interface Employee {
   hireDate: string;
   dailySalary: number;
   shift: string;
+  workSchedule?: string;
+  lunchSchedule?: string;
   emergencyContact: string;
   phone: string;
   bankAccount: string;
+  faceDescriptor?: number[]; // Array of 128 floats for Face API
 }
 
 export interface AttendanceRecord {
@@ -33,6 +36,8 @@ export interface AttendanceRecord {
   workHours: number;
   overtimeHours: number;
   notes?: string;
+  verifiedByFace?: boolean;
+  gpsLocation?: { lat: number; lng: number } | null;
 }
 
 export interface IncidentRecord {

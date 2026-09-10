@@ -9,11 +9,13 @@ import Payroll from './pages/Payroll';
 import Vacations from './pages/Vacations';
 import Settlement from './pages/Settlement';
 import Settings from './pages/Settings';
+import Kiosk from './pages/Kiosk';
 
 function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="/reloj" element={<Kiosk />} />
         <Route path="/" element={<Layout />}>
           <Route index element={<Dashboard />} />
           <Route path="empleados" element={<Employees />} />

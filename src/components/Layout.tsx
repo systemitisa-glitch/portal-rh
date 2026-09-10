@@ -1,4 +1,5 @@
-import { Outlet, Link, useLocation } from 'react-router-dom';
+import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
 import { 
   Users, 
   LayoutDashboard, 
@@ -10,7 +11,9 @@ import {
   Bell,
   Palmtree,
   Calculator,
-  Timer
+  Timer,
+  Mic,
+  MicOff
 } from 'lucide-react';
 
 const navigation = [
@@ -27,6 +30,68 @@ const navigation = [
 
 export default function Layout() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const [isListening, setIsListening] = useState(false);
+
+  useEffect(() => {
+    // @ts-ignore
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      if (isListening) alert("Tu navegador no soporta el reconocimiento de voz.");
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = 'es-MX';
+    recognition.continuous = true;
+    recognition.interimResults = true; // Cambiado a true para detectar mientras hablas
+
+    recognition.onstart = () => console.log('🎤 Micrófono encendido y escuchando...');
+
+    recognition.onresult = (event: any) => {
+      // Leer todos los resultados disponibles (intermedios y finales)
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        console.log('🗣️ Voz detectada:', transcript);
+
+        if (
+          transcript.includes('abrir checador') || 
+          transcript.includes('abrir kiosco') || 
+          transcript.includes('abrir reloj') ||
+          transcript.includes('checar')
+        ) {
+          setIsListening(false);
+          navigate('/reloj');
+          break;
+        }
+      }
+    };
+
+    recognition.onerror = (event: any) => {
+       console.log('🎤 Error de voz:', event.error);
+       if (event.error === 'not-allowed' || event.error === 'audio-capture') {
+         setIsListening(false);
+         alert("Permiso de micrófono denegado o no hay micrófono conectado.");
+       }
+    };
+
+    recognition.onend = () => {
+       console.log('🎤 Micrófono apagado o pausado automáticamente.');
+       if (isListening) {
+         try { recognition.start(); } catch(e) {}
+       }
+    };
+
+    if (isListening) {
+      try { recognition.start(); } catch(e) {}
+    } else {
+      recognition.stop();
+    }
+
+    return () => {
+      recognition.stop();
+    };
+  }, [isListening, navigate]);
 
   const currentNav = navigation.find(
     n => n.href === location.pathname || (n.alias && location.pathname.startsWith(n.alias)) || (n.href !== '/' && location.pathname.startsWith(n.href))
@@ -115,6 +180,14 @@ export default function Layout() {
               <Link to="/asistencia" className="p-1.5 text-slate-600 hover:text-primary">Asistencia</Link>
               <Link to="/prenomina" className="p-1.5 text-slate-600 hover:text-primary">Prenómina</Link>
             </div>
+
+            <button 
+              onClick={() => setIsListening(!isListening)}
+              className={`p-2 rounded-full transition-colors relative ${isListening ? 'text-red-500 bg-red-50 animate-pulse' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'}`}
+              title={isListening ? 'Asistente de Voz Activo (Di "Abrir checador")' : 'Activar Asistente de Voz'}
+            >
+              {isListening ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+            </button>
 
             <button className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-full transition-colors relative">
               <Bell className="w-4 h-4" />

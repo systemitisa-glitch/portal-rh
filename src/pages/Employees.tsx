@@ -23,6 +23,8 @@ import {
   saveStoredData 
 } from '../data/mockData';
 import { syncSaveEmployee } from '../services/api';
+import { FaceEnrollModal } from '../components/FaceEnrollModal';
+import { Camera } from 'lucide-react';
 
 export default function Employees() {
   const [searchTerm, setSearchTerm] = useState('');
@@ -38,6 +40,7 @@ export default function Employees() {
   // Modals state
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
 
   // New employee form
   const [newEmp, setNewEmp] = useState<Partial<Employee>>({
@@ -51,11 +54,16 @@ export default function Employees() {
     nss: '',
     hireDate: '2026-09-09',
     dailySalary: 500,
-    shift: 'Matutino (07:00 - 15:00)',
+    shift: 'Diurno',
+    workSchedule: '08:00 - 18:00',
+    lunchSchedule: '14:00 - 15:00',
     emergencyContact: '',
     phone: '',
     bankAccount: ''
   });
+  const [departments, setDepartments] = useState<any[]>([]);
+  const [newEmpFaceDescriptor, setNewEmpFaceDescriptor] = useState<number[] | null>(null);
+  const [showInlineEnroll, setShowInlineEnroll] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -64,7 +72,20 @@ export default function Employees() {
 
   useEffect(() => {
     fetchEmployees();
+    fetchDepartments();
   }, []);
+
+  const fetchDepartments = async () => {
+    const url = import.meta.env.VITE_APPS_SCRIPT_URL;
+    if (!url || url.includes('AQUÍ_VA_TU_URL')) return;
+    try {
+      const response = await fetch(`${url}?action=getDepartments`, { method: 'GET', redirect: 'follow' });
+      const data = await response.json();
+      if (Array.isArray(data)) {
+        setDepartments(data);
+      }
+    } catch(err) { console.error('Error fetching depts', err); }
+  };
 
   const fetchEmployees = async () => {
     const url = import.meta.env.VITE_APPS_SCRIPT_URL;
@@ -82,9 +103,22 @@ export default function Employees() {
         redirect: 'follow'
       });
       const data = await response.json();
-      if (Array.isArray(data) && data.length > 0) {
-        setEmployees(data);
-        saveStoredData('employees', data);
+      if (Array.isArray(data)) {
+        // Map Spanish column names from Google Sheets to the English TypeScript interface
+        const mappedData = data.map((item: any) => ({
+          ...item,
+          hireDate: item.hireDate || item.fecha_ingreso || '',
+          dailySalary: Number(item.dailySalary || item.salario_diario || 0),
+          shift: item.shift || item.turno || '',
+          workSchedule: item.workSchedule || item.horario_laboral || '',
+          lunchSchedule: item.lunchSchedule || item.horario_comida || '',
+          emergencyContact: item.emergencyContact || item.contacto_emergencia || '',
+          phone: item.phone || item.telefono || '',
+          bankAccount: item.bankAccount || item.cuenta_bancaria || '',
+          faceDescriptor: item.face_descriptor ? JSON.parse(item.face_descriptor) : (item.faceDescriptor || undefined)
+        }));
+        setEmployees(mappedData);
+        saveStoredData('employees', mappedData);
         showToast('Expedientes sincronizados con Google Sheets.');
       }
     } catch (err) {
@@ -111,16 +145,21 @@ export default function Employees() {
       nss: newEmp.nss || 'N/A',
       hireDate: newEmp.hireDate || '2026-09-09',
       dailySalary: Number(newEmp.dailySalary) || 450,
-      shift: newEmp.shift || 'Matutino (07:00 - 15:00)',
+      shift: newEmp.shift || 'Diurno',
+      workSchedule: newEmp.workSchedule || '08:00 - 18:00',
+      lunchSchedule: newEmp.lunchSchedule || '14:00 - 15:00',
       emergencyContact: newEmp.emergencyContact || 'Pendiente',
       phone: newEmp.phone || 'Pendiente',
-      bankAccount: newEmp.bankAccount || 'Pendiente'
+      bankAccount: newEmp.bankAccount || 'Pendiente',
+      faceDescriptor: newEmpFaceDescriptor || undefined
     };
 
     const updated = [created, ...employees];
     setEmployees(updated);
     saveStoredData('employees', updated);
     setIsCreateModalOpen(false);
+    setShowInlineEnroll(false);
+    setNewEmpFaceDescriptor(null);
     setNewEmp({
       name: '',
       email: '',
@@ -144,6 +183,28 @@ export default function Employees() {
       } else {
         showToast(`Guardado en local. (Sheets: ${res.error || 'pendiente sincronización'})`);
       }
+    });
+  };
+
+  const handleEnrollFace = (descriptor: number[]) => {
+    if (!selectedEmployee) return;
+    
+    // Update local state
+    const updatedEmployee = { ...selectedEmployee, faceDescriptor: descriptor };
+    setSelectedEmployee(updatedEmployee);
+    
+    // Update list
+    const updatedEmployees = employees.map(emp => 
+      emp.id === updatedEmployee.id ? updatedEmployee : emp
+    );
+    setEmployees(updatedEmployees);
+    saveStoredData('employees', updatedEmployees);
+    
+    showToast(`Rostro de ${updatedEmployee.name} registrado en sistema biométrico.`);
+    
+    // Sync to Sheets
+    syncSaveEmployee(updatedEmployee).then(res => {
+      if (res.ok) showToast('Datos biométricos respaldados en la nube.');
     });
   };
 
@@ -344,6 +405,25 @@ export default function Employees() {
               </button>
             </div>
 
+            <div className="px-6 py-3 bg-indigo-50/50 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-indigo-700">
+                <Camera className="w-4 h-4" />
+                <span className="text-sm font-medium">Control Biométrico (FaceID)</span>
+              </div>
+              {selectedEmployee.faceDescriptor ? (
+                <span className="px-3 py-1 bg-emerald-100 text-emerald-700 text-xs font-bold rounded-full flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Enrolado
+                </span>
+              ) : (
+                <button 
+                  onClick={() => setIsEnrollModalOpen(true)}
+                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors flex items-center gap-1 shadow-sm"
+                >
+                  <Camera className="w-3.5 h-3.5" /> Enrolar Rostro
+                </button>
+              )}
+            </div>
+
             <div className="p-6 space-y-5 overflow-y-auto text-sm">
               {/* Informacion Laboral */}
               <div>
@@ -371,6 +451,14 @@ export default function Employees() {
                   <div>
                     <span className="text-slate-400 block">Turno Asignado</span>
                     <span className="font-semibold text-slate-800">{selectedEmployee.shift}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Horario Laboral</span>
+                    <span className="font-semibold text-slate-800">{selectedEmployee.workSchedule || 'N/A'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Hora de Comida</span>
+                    <span className="font-semibold text-slate-800">{selectedEmployee.lunchSchedule || 'N/A'}</span>
                   </div>
                   <div>
                     <span className="text-slate-400 block">Salario Diario Base</span>
@@ -493,13 +581,15 @@ export default function Employees() {
                     onChange={(e) => setNewEmp({ ...newEmp, department: e.target.value })}
                     className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
                   >
-                    <option value="Producción">Producción</option>
-                    <option value="Mantenimiento">Mantenimiento</option>
-                    <option value="Calidad">Calidad</option>
-                    <option value="Recursos Humanos">Recursos Humanos</option>
-                    <option value="Logística">Logística</option>
-                    <option value="Finanzas">Finanzas</option>
-                    <option value="Seguridad Industrial">Seguridad Industrial</option>
+                    {departments.length > 0 ? (
+                      departments.map(d => (
+                        <option key={d.id || d.nombre_departamento} value={d.nombre_departamento}>
+                          {d.nombre_departamento}
+                        </option>
+                      ))
+                    ) : (
+                      <option value="Producción">Producción (Default)</option>
+                    )}
                   </select>
                 </div>
 
@@ -555,6 +645,128 @@ export default function Employees() {
                     className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white font-mono"
                   />
                 </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
+                    RFC
+                  </label>
+                  <input 
+                    type="text"
+                    placeholder="13 caracteres"
+                    value={newEmp.rfc}
+                    onChange={(e) => setNewEmp({ ...newEmp, rfc: e.target.value.toUpperCase() })}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
+                    Turno Asignado
+                  </label>
+                  <select 
+                    value={newEmp.shift}
+                    onChange={(e) => setNewEmp({ ...newEmp, shift: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
+                  >
+                    <option value="Diurno">Diurno</option>
+                    <option value="Nocturno">Nocturno</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
+                    Horario de Trabajo
+                  </label>
+                  <input 
+                    type="text"
+                    placeholder="Ej. 08:00 - 18:00"
+                    value={newEmp.workSchedule}
+                    onChange={(e) => setNewEmp({ ...newEmp, workSchedule: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
+                    Hora de Comida
+                  </label>
+                  <input 
+                    type="text"
+                    placeholder="Ej. 14:00 - 15:00"
+                    value={newEmp.lunchSchedule}
+                    onChange={(e) => setNewEmp({ ...newEmp, lunchSchedule: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
+                    Teléfono Móvil
+                  </label>
+                  <input 
+                    type="text"
+                    placeholder="Ej. 55 1234 5678"
+                    value={newEmp.phone}
+                    onChange={(e) => setNewEmp({ ...newEmp, phone: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
+                    Contacto de Emergencia
+                  </label>
+                  <input 
+                    type="text"
+                    placeholder="Nombre y Teléfono (Ej. María López - 55 0000 0000)"
+                    value={newEmp.emergencyContact}
+                    onChange={(e) => setNewEmp({ ...newEmp, emergencyContact: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
+                    Cuenta Bancaria para Nómina
+                  </label>
+                  <input 
+                    type="text"
+                    placeholder="CLABE y Banco (Ej. 012180004567891234 BBVA)"
+                    value={newEmp.bankAccount}
+                    onChange={(e) => setNewEmp({ ...newEmp, bankAccount: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* --- Registro Biométrico (FaceID) dentro del formulario --- */}
+              <div className="sm:col-span-2 border-t border-dashed border-slate-200 pt-4">
+                <label className="block text-xs font-semibold text-slate-600 mb-2 uppercase tracking-wider flex items-center gap-1.5">
+                  <Camera className="w-4 h-4 text-indigo-500" />
+                  Foto Biométrica (FaceID) <span className="text-slate-400 font-normal normal-case">&mdash; Opcional, pero recomendado</span>
+                </label>
+
+                {newEmpFaceDescriptor ? (
+                  <div className="flex items-center gap-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                    <div className="flex-1">
+                      <p className="text-sm font-semibold text-emerald-800">Rostro capturado correctamente</p>
+                      <p className="text-xs text-emerald-600">El empleado podrá usar el reloj checador de inmediato.</p>
+                    </div>
+                    <button type="button" onClick={() => setNewEmpFaceDescriptor(null)} className="text-xs text-emerald-700 underline">
+                      Repetir
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowInlineEnroll(true)}
+                    className="w-full flex items-center justify-center gap-2 py-3 px-4 border-2 border-dashed border-indigo-300 text-indigo-600 rounded-xl hover:bg-indigo-50 transition-colors text-sm font-medium"
+                  >
+                    <Camera className="w-4 h-4" />
+                    Capturar Rostro con Cámara
+                  </button>
+                )}
               </div>
 
               <div className="pt-2 flex justify-end gap-2">
@@ -576,6 +788,26 @@ export default function Employees() {
           </div>
         </div>
       )}
+
+      {selectedEmployee && (
+        <FaceEnrollModal
+          isOpen={isEnrollModalOpen}
+          onClose={() => setIsEnrollModalOpen(false)}
+          employeeName={selectedEmployee.name}
+          onEnroll={handleEnrollFace}
+        />
+      )}
+
+      {/* FaceEnrollModal para el formulario de nuevo empleado */}
+      <FaceEnrollModal
+        isOpen={showInlineEnroll}
+        onClose={() => setShowInlineEnroll(false)}
+        employeeName={newEmp.name || 'Nuevo Empleado'}
+        onEnroll={(descriptor) => {
+          setNewEmpFaceDescriptor(descriptor);
+          setShowInlineEnroll(false);
+        }}
+      />
     </div>
   );
 }
