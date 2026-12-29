@@ -37,6 +37,7 @@ export interface AttendanceRecord {
   overtimeHours: number;
   notes?: string;
   verifiedByFace?: boolean;
+  photoBase64?: string; // Fotografía capturada al momento de checar
   gpsLocation?: { lat: number; lng: number } | null;
 }
 
@@ -45,7 +46,7 @@ export interface IncidentRecord {
   employeeId: string;
   employeeName: string;
   department: string;
-  type: 'Vacaciones LFT' | 'Incapacidad IMSS' | 'Permiso con Goce' | 'Permiso sin Goce' | 'Falta Justificada' | 'Falta Injustificada' | 'Suspensión';
+  type: string;
   startDate: string;
   endDate: string;
   daysCount: number;
@@ -102,11 +103,21 @@ export interface CompanyConfig {
   vacationPremiumRate: number; // 25%
   minChristmasBonusDays: number; // 15 días
   checkInToleranceMins: number; // 10 mins
+  customBenefits: { 
+    id: string; 
+    name: string; 
+    type?: 'Dias' | 'Horas' | 'Monto' | 'Evento';
+    amount?: number;
+    frequency?: 'Anual' | 'Mensual' | 'Única vez';
+    startDate?: string;
+    endDate?: string;
+  }[];
   shifts: {
     name: string;
     start: string;
     end: string;
     breakMins: number;
+    isActive?: boolean;
   }[];
   holidays: {
     date: string;
@@ -521,11 +532,11 @@ export const initialCompanyConfig: CompanyConfig = {
   vacationPremiumRate: 0.25,
   minChristmasBonusDays: 15,
   checkInToleranceMins: 10,
+  customBenefits: [],
   shifts: [
-    { name: 'Matutino', start: '07:00', end: '15:00', breakMins: 30 },
-    { name: 'Vespertino', start: '15:00', end: '23:00', breakMins: 30 },
-    { name: 'Nocturno', start: '23:00', end: '07:00', breakMins: 30 },
-    { name: 'Mixto Administrativo', start: '08:30', end: '17:30', breakMins: 60 }
+    { name: 'Diurno (07:00 a 17:00)', start: '07:00', end: '17:00', breakMins: 60, isActive: true },
+    { name: 'Diurno (08:00 a 18:00)', start: '08:00', end: '18:00', breakMins: 60, isActive: true },
+    { name: 'Nocturno', start: '23:00', end: '07:00', breakMins: 30, isActive: false }
   ],
   holidays: [
     { date: '2026-01-01', description: 'Año Nuevo' },

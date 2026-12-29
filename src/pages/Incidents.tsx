@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { 
   Calendar, 
   CheckCircle2, 
@@ -11,7 +11,9 @@ import {
   Check, 
   X, 
   ShieldAlert,
-  UserCheck
+  UserCheck,
+  Gift,
+  Wallet, BookOpen, Glasses, Shirt, Activity, HeartPulse, Clock4, Receipt, FileBadge, Upload, Loader2
 } from 'lucide-react';
 import { 
   type IncidentRecord, 
@@ -22,6 +24,18 @@ import {
 } from '../data/mockData';
 import { syncSaveIncident, syncUpdateIncidentStatus } from '../services/api';
 
+const SCRIPT_URL = import.meta.env.VITE_APPS_SCRIPT_URL as string;
+
+const BENEFIT_TYPES = [
+  { id: 'Solicitud: Préstamo Personal', name: 'Préstamo Personal', icon: Wallet, color: 'text-indigo-600', bg: 'bg-indigo-50', border: 'border-indigo-200' },
+  { id: 'Solicitud: Apoyo Útiles Escolares', name: 'Útiles Escolares', icon: BookOpen, color: 'text-fuchsia-600', bg: 'bg-fuchsia-50', border: 'border-fuchsia-200' },
+  { id: 'Solicitud: Apoyo Anteojos', name: 'Apoyo Anteojos', icon: Glasses, color: 'text-cyan-600', bg: 'bg-cyan-50', border: 'border-cyan-200' },
+  { id: 'Solicitud: Uniformes', name: 'Uniformes', icon: Shirt, color: 'text-purple-600', bg: 'bg-purple-50', border: 'border-purple-200' },
+  { id: 'Solicitud: Apoyo COVID-19', name: 'Apoyo COVID-19', icon: Activity, color: 'text-red-600', bg: 'bg-red-50', border: 'border-red-200' },
+  { id: 'Solicitud: Apoyo Emergencia Salud', name: 'Emergencia Salud', icon: HeartPulse, color: 'text-rose-600', bg: 'bg-rose-50', border: 'border-rose-200' },
+  { id: 'Solicitud: Horas Económicas', name: 'Horas Económicas', icon: Clock4, color: 'text-sky-600', bg: 'bg-sky-50', border: 'border-sky-200' }
+];
+
 export default function Incidents() {
   const [incidents, setIncidents] = useState<IncidentRecord[]>(() => 
     getStoredData('incidents', initialIncidents)
@@ -31,10 +45,29 @@ export default function Incidents() {
   const [selectedStatus, setSelectedStatus] = useState('Todos');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'incidencias' | 'prestaciones'>('incidencias');
+  const [uploadingFor, setUploadingFor] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'portal_rh_incidents' || e.key === 'portal_rh_notifications') {
+        setIncidents(getStoredData('incidents', []));
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    const int = setInterval(() => setIncidents(getStoredData('incidents', [])), 5000);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      clearInterval(int);
+    };
+  }, []);
+
+  // Real employees from local storage
+  const storedEmployees = useMemo(() => getStoredData('employees', initialEmployees), []);
 
   // New incident form state
   const [formData, setFormData] = useState({
-    employeeId: initialEmployees[0]?.id || '',
+    employeeId: storedEmployees[0]?.id || '',
     type: 'Vacaciones LFT' as IncidentRecord['type'],
     startDate: '2026-09-15',
     endDate: '2026-09-18',
@@ -83,7 +116,7 @@ export default function Incidents() {
 
   const handleCreateIncident = (e: React.FormEvent) => {
     e.preventDefault();
-    const emp = initialEmployees.find(e => e.id === formData.employeeId);
+    const emp = storedEmployees.find((e: any) => e.id === formData.employeeId);
     if (!emp) return;
 
     const days = calculateDays(formData.startDate, formData.endDate);
@@ -108,7 +141,7 @@ export default function Incidents() {
     saveStoredData('incidents', updated);
     setIsModalOpen(false);
     setFormData({
-      employeeId: initialEmployees[0]?.id || '',
+      employeeId: storedEmployees[0]?.id || '',
       type: 'Vacaciones LFT',
       startDate: '2026-09-15',
       endDate: '2026-09-18',
@@ -136,8 +169,76 @@ export default function Incidents() {
   const imssCount = incidents.filter(i => i.type === 'Incapacidad IMSS').length;
   const totalDays = incidents.reduce((acc, curr) => acc + (curr.status === 'Aprobado' ? curr.daysCount : 0), 0);
 
+  // Dynamically create benefit types from configuration
+  const customBenefits = useMemo(() => {
+    try {
+      const stored = localStorage.getItem('portal_rh_config');
+      if (stored) {
+        const config = JSON.parse(stored);
+        return config.customBenefits || [];
+      }
+    } catch (e) {}
+    return [];
+  }, []);
+
+  const TODAS_LAS_PRESTACIONES = useMemo(() => {
+    const dinamicas = customBenefits.map((cb: any) => ({
+      id: cb.id,
+      name: cb.name,
+      icon: Gift,
+      color: 'text-orange-600',
+      bg: 'bg-orange-50',
+      border: 'border-orange-200'
+    }));
+    return [...BENEFIT_TYPES, ...dinamicas];
+  }, [customBenefits]);
+
+  const benefitRequests = useMemo(() => {
+    return incidents.filter(i => i.type.startsWith('Solicitud:'));
+  }, [incidents]);
+
+  const uploadRecipeForIncident = async (incident: IncidentRecord, file: File) => {
+    setUploadingFor(incident.id);
+    try {
+      const reader = new FileReader();
+      reader.onload = async (ev) => {
+        const dataUrl = ev.target?.result as string;
+        const base64 = dataUrl.split(',')[1];
+        
+        const res = await fetch(`${SCRIPT_URL}?action=uploadDocument`, {
+          method: 'POST', redirect: 'follow',
+          body: JSON.stringify({
+            action: 'uploadDocument',
+            empleado_id: incident.employeeId,
+            doc_name: `Receta_${incident.id}`,
+            file_base64: base64,
+            file_mime: file.type || 'application/pdf',
+            file_name: file.name,
+          })
+        });
+        const data = await res.json();
+        
+        if (data.ok && data.url) {
+          const updated = incidents.map(inc => 
+            inc.id === incident.id ? { ...inc, folioIMSS: data.url } : inc
+          );
+          setIncidents(updated);
+          localStorage.setItem('incidents', JSON.stringify(updated));
+          showToast('Receta/comprobante médico adjuntado correctamente.');
+        } else {
+          showToast('Error al subir comprobante.');
+        }
+        setUploadingFor(null);
+      };
+      reader.readAsDataURL(file);
+    } catch {
+      showToast('Error de conexión al subir comprobante.');
+      setUploadingFor(null);
+    }
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-in fade-in duration-200">
       {/* Toast Alert */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-3 border border-slate-700 animate-bounce">
@@ -158,8 +259,30 @@ export default function Incidents() {
         </button>
       </div>
 
-      {/* Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+      {/* Tabs */}
+      <div className="flex border-b border-slate-200">
+        <button 
+          onClick={() => setActiveTab('incidencias')}
+          className={`flex-1 py-3 text-sm font-bold flex items-center justify-center gap-2 border-b-2 transition-colors ${
+            activeTab === 'incidencias' ? 'border-primary text-primary' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          }`}
+        >
+          <AlertCircle className="w-4 h-4" /> 📋 Lista de Incidencias
+        </button>
+        <button 
+          onClick={() => setActiveTab('prestaciones')}
+          className={`flex-1 py-3 text-sm font-bold flex items-center justify-center gap-2 border-b-2 transition-colors ${
+            activeTab === 'prestaciones' ? 'border-primary text-primary' : 'border-transparent text-slate-500 hover:text-slate-700 hover:border-slate-300'
+          }`}
+        >
+          <Gift className="w-4 h-4" /> 🎁 Solicitudes de Prestaciones
+        </button>
+      </div>
+
+      {activeTab === 'incidencias' ? (
+        <>
+          {/* Metric Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <div className="glass-card p-5 flex items-center gap-4">
           <div className="p-3.5 rounded-xl bg-amber-50 text-amber-600">
             <Clock className="w-6 h-6" />
@@ -240,6 +363,7 @@ export default function Incidents() {
               <option value="Incapacidad">Incapacidad IMSS</option>
               <option value="Permiso con Goce">Permiso con Goce</option>
               <option value="Permiso sin Goce">Permiso sin Goce</option>
+              <option value="Solicitud">Solicitud (Prestaciones)</option>
               <option value="Falta">Faltas</option>
             </select>
 
@@ -396,7 +520,7 @@ export default function Incidents() {
                   onChange={(e) => setFormData({ ...formData, employeeId: e.target.value })}
                   required
                 >
-                  {initialEmployees.map(emp => (
+                  {storedEmployees.map((emp: any) => (
                     <option key={emp.id} value={emp.id}>
                       {emp.name} ({emp.id} - {emp.department})
                     </option>
@@ -420,6 +544,7 @@ export default function Incidents() {
                   <option value="Falta Justificada">Falta Justificada por Causa de Fuerza Mayor</option>
                   <option value="Falta Injustificada">Falta Injustificada</option>
                   <option value="Suspensión">Suspensión Disciplinaria</option>
+                  <option value="Solicitud Especial">Solicitud Especial (Prestaciones)</option>
                 </select>
               </div>
 
@@ -507,6 +632,113 @@ export default function Incidents() {
             </form>
           </div>
         </div>
+      )}
+      </>
+      ) : (
+        /* TAB: PRESTACIONES */
+        <>
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div>
+              <p className="text-sm text-slate-500 mt-1">Gestión visual de los beneficios solicitados por los colaboradores.</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+            {TODAS_LAS_PRESTACIONES.map(benefit => {
+              const requestsForBenefit = benefitRequests.filter(r => r.type === benefit.id);
+              if (requestsForBenefit.length === 0) return null;
+
+              const Icon = benefit.icon;
+              return (
+                <div key={benefit.id} className={`rounded-2xl border ${benefit.border} bg-white shadow-sm overflow-hidden flex flex-col`}>
+                  <div className={`${benefit.bg} px-4 py-3 border-b ${benefit.border} flex items-center justify-between`}>
+                    <div className="flex items-center gap-2">
+                      <Icon className={`w-5 h-5 ${benefit.color}`} />
+                      <h3 className={`font-bold ${benefit.color}`}>{benefit.name}</h3>
+                    </div>
+                    <span className="bg-white text-xs font-bold px-2 py-0.5 rounded-full shadow-sm text-slate-600">
+                      {requestsForBenefit.length}
+                    </span>
+                  </div>
+                  
+                  <div className="p-4 space-y-3 bg-slate-50/50 flex-1 min-h-[150px]">
+                    {requestsForBenefit.map(req => (
+                      <div key={req.id} className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
+                        <div className="flex justify-between items-start mb-2">
+                          <div>
+                            <p className="text-sm font-bold text-slate-800">{req.employeeName}</p>
+                            <p className="text-xs text-slate-500">{req.department}</p>
+                          </div>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            req.status === 'Pendiente' ? 'bg-amber-100 text-amber-700' :
+                            req.status === 'Aprobado' ? 'bg-emerald-100 text-emerald-700' :
+                            'bg-red-100 text-red-700'
+                          }`}>
+                            {req.status}
+                          </span>
+                        </div>
+                        
+                        <p className="text-xs text-slate-600 mb-3 bg-slate-50 p-2 rounded-lg border border-slate-100 whitespace-pre-wrap">
+                          {req.reason || 'Sin justificación'}
+                        </p>
+                        
+                        {req.folioIMSS && req.folioIMSS.includes('http') ? (
+                          <a href={req.folioIMSS} target="_blank" rel="noreferrer" className="block mb-3 text-xs text-indigo-600 font-bold hover:underline">
+                            Ver Documento Adjunto
+                          </a>
+                        ) : (
+                          (req.type === 'Solicitud: Apoyo COVID-19' || req.type === 'Solicitud: Apoyo Emergencia Salud') && (
+                            <div className="mb-3">
+                              <input type="file" id={`upload-${req.id}`} className="hidden" accept=".pdf,.jpg,.png" 
+                                onChange={e => {
+                                  const file = e.target.files?.[0];
+                                  if (file) uploadRecipeForIncident(req, file);
+                                }} />
+                              <label htmlFor={`upload-${req.id}`} className="cursor-pointer inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-colors">
+                                {uploadingFor === req.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                                {uploadingFor === req.id ? 'Subiendo...' : 'Adjuntar Receta (RH)'}
+                              </label>
+                            </div>
+                          )
+                        )}
+                        
+                        <div className="flex items-center justify-between mt-2 pt-2 border-t border-slate-100">
+                          <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                            <Clock className="w-3 h-3" />
+                            {req.requestedAt?.split(' ')[0] || req.startDate}
+                          </div>
+                          
+                          {req.status === 'Pendiente' && (
+                            <div className="flex gap-1">
+                              <button 
+                                onClick={() => handleStatusChange(req.id, 'Aprobado')}
+                                className="p-1 rounded bg-emerald-50 text-emerald-600 hover:bg-emerald-100" title="Aprobar">
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button 
+                                onClick={() => handleStatusChange(req.id, 'Rechazado')}
+                                className="p-1 rounded bg-red-50 text-red-600 hover:bg-red-100" title="Rechazar">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            
+            {benefitRequests.length === 0 && (
+              <div className="col-span-full py-12 flex flex-col items-center justify-center text-slate-400 bg-white rounded-2xl border border-slate-200 border-dashed">
+                <Activity className="w-12 h-12 mb-3 text-slate-300" />
+                <p className="text-lg font-medium">No hay solicitudes de prestaciones activas</p>
+                <p className="text-sm">Las solicitudes de los colaboradores aparecerán aquí agrupadas por tipo.</p>
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   );

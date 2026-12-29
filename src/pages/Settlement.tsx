@@ -11,10 +11,13 @@ import {
   CheckCircle2,
   Calendar
 } from 'lucide-react';
-import { initialEmployees, initialCompanyConfig } from '../data/mockData';
+import { initialEmployees, initialCompanyConfig, getStoredData } from '../data/mockData';
 
 export default function Settlement() {
-  const [selectedEmpId, setSelectedEmpId] = useState(initialEmployees[0]?.id || '');
+  const employees = getStoredData('employees', initialEmployees) || [];
+  const config = getStoredData('config', initialCompanyConfig) || initialCompanyConfig;
+
+  const [selectedEmpId, setSelectedEmpId] = useState(employees[0]?.id || '');
   const [terminationType, setTerminationType] = useState<'Renuncia' | 'Despido'>('Renuncia');
   const [exitDate, setExitDate] = useState('2026-09-15');
   const [unpaidDays, setUnpaidDays] = useState(15);
@@ -28,8 +31,8 @@ export default function Settlement() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const selectedEmp = useMemo(() => {
-    return initialEmployees.find(e => e.id === selectedEmpId) || initialEmployees[0];
-  }, [selectedEmpId]);
+    return employees.find((e: any) => e.id === selectedEmpId) || employees[0];
+  }, [selectedEmpId, employees]);
 
   // Calculations according to LFT
   const calculation = useMemo(() => {
@@ -70,7 +73,7 @@ export default function Settlement() {
 
     // 5. Prima de Antigüedad (12 días por año, topado a 2 salarios mínimos)
     // Para renuncia aplica si tiene >= 15 años. Para despido aplica siempre.
-    const doubleMinWage = initialCompanyConfig.generalMinWage * 2;
+    const doubleMinWage = (config.generalMinWage || 248.93) * 2;
     const wageForSeniority = Math.min(dailySal, doubleMinWage);
     const qualifiesSeniority = terminationType === 'Despido' || yearsWorked >= 15;
     const seniorityPremium = qualifiesSeniority ? (12 * yearsWorked * wageForSeniority) : 0;
@@ -159,7 +162,7 @@ export default function Settlement() {
               onChange={(e) => setSelectedEmpId(e.target.value)}
               className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
             >
-              {initialEmployees.map(emp => (
+              {employees.map((emp: any) => (
                 <option key={emp.id} value={emp.id}>
                   {emp.name} ({emp.department})
                 </option>

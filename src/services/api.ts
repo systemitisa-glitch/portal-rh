@@ -77,10 +77,48 @@ export async function syncUpdateOvertimeStatus(id: string, status: string, autho
 
 // 5. Prenómina
 export async function syncSavePayroll(payrollRows: PayrollRow[], period: string) {
-  return await sendPostToAppsScript('savePayroll', { payrollRows, period });
+  const mappedRows = payrollRows.map((r: any) => ({
+    ...r,
+    absences: r.rawAbsences || r.absences,
+    deducciones: r.deductions || r.deducciones
+  }));
+  return await sendPostToAppsScript('savePayroll', { payrollRows: mappedRows, period });
 }
 
 // 6. Configuración
 export async function syncSaveConfig(config: CompanyConfig) {
   return await sendPostToAppsScript('saveConfig', { config });
+}
+
+// 7. Capacitación DC-3, Evaluaciones NOM-035, Activos EPP y Auditoría
+export async function syncSaveTraining(training: any) {
+  return await sendPostToAppsScript('saveTraining', { training });
+}
+
+export async function syncSaveEvaluation(evaluation: any) {
+  return await sendPostToAppsScript('saveEvaluation', { evaluation });
+}
+
+export async function syncSaveAsset(asset: any) {
+  return await sendPostToAppsScript('saveAsset', { asset });
+}
+
+export async function syncSaveAudit(audit: any) {
+  return await sendPostToAppsScript('saveAudit', { audit });
+}
+
+export async function syncSaveCandidate(candidate: any) {
+  return await sendPostToAppsScript('saveCandidate', { candidate });
+}
+
+export async function fetchFromAppsScript<T = any>(action: string): Promise<T[] | null> {
+  const url = getApiUrl();
+  if (!url || url.includes('AQUÍ_VA_TU_URL')) return null;
+  try {
+    const res = await fetch(`${url}?action=${encodeURIComponent(action)}&t=${Date.now()}`);
+    const data = await res.json();
+    return Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
 }

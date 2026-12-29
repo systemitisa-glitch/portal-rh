@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { 
   Palmtree, 
   Calendar, 
@@ -55,8 +55,24 @@ export default function Vacations() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === 'portal_rh_incidents' || e.key === 'portal_rh_notifications') {
+        setIncidents(getStoredData('incidents', initialIncidents));
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    const int = setInterval(() => setIncidents(getStoredData('incidents', initialIncidents)), 5000);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      clearInterval(int);
+    };
+  }, []);
+
+  const storedEmployees = useMemo(() => getStoredData('employees', initialEmployees), []);
+
   const [requestForm, setRequestForm] = useState({
-    employeeId: initialEmployees[0]?.id || '',
+    employeeId: storedEmployees[0]?.id || '',
     startDate: '2026-09-21',
     endDate: '2026-09-25',
     reason: 'Vacaciones de descanso anual'
@@ -68,7 +84,7 @@ export default function Vacations() {
   };
 
   const vacationSummary = useMemo(() => {
-    return initialEmployees.map(emp => {
+    return storedEmployees.map((emp: any) => {
       const years = calculateSeniorityYears(emp.hireDate);
       const totalLegalDays = getVacationDaysBySeniority(years);
 
@@ -109,7 +125,7 @@ export default function Vacations() {
 
   const handleCreateVacation = (e: React.FormEvent) => {
     e.preventDefault();
-    const emp = initialEmployees.find(e => e.id === requestForm.employeeId);
+    const emp = storedEmployees.find((e: any) => e.id === requestForm.employeeId);
     if (!emp) return;
 
     const d1 = new Date(requestForm.startDate);
@@ -155,7 +171,7 @@ export default function Vacations() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-2xl font-bold text-slate-800">Vacaciones Dignas y Saldos LFT</h2>
+            <h2 className="text-2xl font-bold text-slate-800">Saldos de Vacaciones LFT</h2>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
               Reforma Art. 76 LFT
             </span>
@@ -357,7 +373,7 @@ export default function Vacations() {
                   onChange={(e) => setRequestForm({ ...requestForm, employeeId: e.target.value })}
                   required
                 >
-                  {initialEmployees.map(emp => (
+                  {storedEmployees.map((emp: any) => (
                     <option key={emp.id} value={emp.id}>
                       {emp.name} ({emp.id} - {emp.department})
                     </option>

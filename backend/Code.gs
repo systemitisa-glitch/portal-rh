@@ -4,8 +4,8 @@
 // Versión: 3.0 (Lectura y Escritura en Tiempo Real de Todo el Portal RH)
 // ============================================================================
 
-const SHEET_ID = '111BJqM3xieKyp7IQBRB8pnowzr_Ri6A53-OPjjsVKE0';
-const FOLDER_ID = '17n5tFWgR_ek8ZB4cU1LrzIVuGizfw0UM';
+const SHEET_ID = '1O_E1w41qFz3aNKtbfVl2fZh7068yPcmKiIS7GMn16Eg';
+const FOLDER_ID = '1WUzu-YaPOcSqImmL-RkQbHx8aGWb8nR8';
 
 // ============================================================================
 // FUNCIÓN DE CONFIGURACIÓN INICIAL (Ejecutar una vez para crear las 8 hojas)
@@ -20,6 +20,12 @@ function setupDatabase() {
     'turno', 'horario_laboral', 'horario_comida', 'contacto_emergencia', 'telefono', 'cuenta_bancaria',
     'face_descriptor'
   ], '#1e40af');
+
+  // 1b. Usuarios y Credenciales
+  createSheetWithHeaders(ss, 'Usuarios', [
+    'empleado_id', 'usuario', 'password_hash', 'password_salt',
+    'rol', 'estado', 'ultimo_acceso', 'debe_cambiar_password'
+  ], '#334155');
 
   // 2. Control de Asistencia y Checador
   createSheetWithHeaders(ss, 'Asistencia', [
@@ -70,6 +76,31 @@ function setupDatabase() {
   createSheetWithHeaders(ss, 'Configuraciones', [
     'parametro', 'valor', 'categoria', 'descripcion', 'ultima_actualizacion'
   ], '#475569');
+
+  // 10. Capacitación DC-3
+  createSheetWithHeaders(ss, 'Capacitacion_DC3', [
+    'id', 'empleado_id', 'nombre', 'curso', 'folio_dc3', 'horas', 'fecha_termino', 'vigencia', 'instructor'
+  ], '#0f766e');
+
+  // 11. Evaluaciones y NOM-035
+  createSheetWithHeaders(ss, 'Evaluaciones_NOM035', [
+    'id', 'empleado_id', 'nombre', 'tipo', 'periodo', 'puntaje', 'nivel_riesgo', 'observaciones', 'fecha'
+  ], '#6d28d9');
+
+  // 12. Activos y EPP
+  createSheetWithHeaders(ss, 'Activos_EPP', [
+    'id', 'empleado_id', 'nombre', 'categoria', 'articulo', 'serie_talla', 'fecha_entrega', 'estado'
+  ], '#b45309');
+
+  // 13. Bitácora de Auditoría
+  createSheetWithHeaders(ss, 'Auditoria_Asistencia', [
+    'id', 'timestamp', 'empleado_id', 'nombre', 'accion', 'campo', 'valor_anterior', 'valor_nuevo', 'motivo', 'actor'
+  ], '#334155');
+
+  // 14. Reclutamiento y Selección (ATS)
+  createSheetWithHeaders(ss, 'Reclutamiento', [
+    'id', 'vacante', 'departamento', 'candidato', 'telefono', 'correo', 'pretension_salarial', 'etapa', 'entrevista_fecha', 'notas', 'fecha_postulacion'
+  ], '#0369a1');
 
   // 9. Departamentos
   createSheetWithHeaders(ss, 'Departamentos', [
@@ -148,6 +179,11 @@ function doGet(e) {
       case 'getVacations': return getSheetDataAsJson('Vacaciones');
       case 'getSettlements': return getSheetDataAsJson('Bajas_Finiquitos');
       case 'getConfig': return getSheetDataAsJson('Configuraciones');
+      case 'getTrainings': return getSheetDataAsJson('Capacitacion_DC3');
+      case 'getEvaluations': return getSheetDataAsJson('Evaluaciones_NOM035');
+      case 'getAssets': return getSheetDataAsJson('Activos_EPP');
+      case 'getAudits': return getSheetDataAsJson('Auditoria_Asistencia');
+      case 'getCandidates': return getSheetDataAsJson('Reclutamiento');
       case 'setup':
         setupDatabase();
         return createJsonResponse({ ok: true, message: 'Base de datos creada exitosamente' });
@@ -182,6 +218,175 @@ function doPost(e) {
 
     const action = e.parameter?.action || payload.action;
     const ss = SpreadsheetApp.openById(SHEET_ID);
+
+        // 1a. LOGIN DE USUARIO
+    if (action === 'login') {
+      const empId = payload.empId || e.parameter.empId;
+      const password = payload.password || e.parameter.password;
+      if (!empId || !password) return createJsonResponse({ error: 'Credenciales incompletas' });
+      
+      const sheet = ss.getSheetByName('Usuarios');
+      if (!sheet) return createJsonResponse({ error: 'Hoja Usuarios no encontrada' });
+      
+      const data = sheet.getDataRange().getValues();
+      for (let i = 1; i < data.length; i++) {
+        const rowId = String(data[i][0]).trim().toLowerCase();
+        const rowUsuario = String(data[i][1]).trim().toLowerCase();
+        const inputId = String(empId).trim().toLowerCase();
+        
+        if (rowId !== inputId && rowUsuario !== inputId) continue;
+        
+        const estatus = String(data[i][6]).toLowerCase();
+        if (estatus !== 'activo' && estatus !== 'true') {
+          return createJsonResponse({ error: 'Usuario desactivado.' });
+        }
+        
+        const storedHash = String(data[i][2] || '');
+        let inputHash = '';
+        try { inputHash = Utilities.base64Encode(String(password), Utilities.Charset.UTF_8); } catch(e) {}
+        
+        const match = (storedHash === password) || (storedHash === inputHash) || (storedHash === Utilities.base64Encode(String(password)));
+        if (!match) return createJsonResponse({ error: 'Contraseña incorrecta. (Debug: expected ' + storedHash + ' got ' + inputHash + ')' });
+        
+        sheet.getRange(i + 1, 9).setValue(new Date()); // ultimo_acceso
+        
+        const sheetEmp = ss.getSheetByName('Empleados');
+        let empData = {};
+        if (sheetEmp && String(data[i][4]).toLowerCase() !== 'admin') {
+          const empRows = sheetEmp.getDataRange().getValues();
+          const empHeaders = empRows[0];
+          for (let j = 1; j < empRows.length; j++) {
+            if (String(empRows[j][0]).trim().toLowerCase() === rowId) {
+              empHeaders.forEach((h, idx) => { empData[h] = empRows[j][idx]; });
+              break;
+            }
+          }
+        }
+        
+        return createJsonResponse({
+          ok: true,
+          empleado_id: data[i][0],
+          usuario: data[i][1],
+          nombre: data[i][5],
+          rol: data[i][4],
+          es_temporal: String(data[i][3]) === 'temp',
+          empleado: empData
+        });
+      }
+      return createJsonResponse({ error: 'Usuario no encontrado.' });
+    }
+
+    // 1b. CREAR USUARIO DE COLABORADOR
+    if (action === 'createUser') {
+      const u = payload.user || payload;
+      const sheet = ss.getSheetByName('Usuarios');
+      if (!sheet) return createJsonResponse({ error: 'Hoja Usuarios no encontrada' });
+
+      const data = sheet.getDataRange().getValues();
+      for (let i = 1; i < data.length; i++) {
+        if (data[i][0] == u.empleado_id) {
+          sheet.getRange(i + 1, 3).setValue(Utilities.base64Encode(String(u.password_temp || 'itisa123'), Utilities.Charset.UTF_8));
+          sheet.getRange(i + 1, 4).setValue('temp');
+          sheet.getRange(i + 1, 7).setValue(u.activo !== false ? 'Activo' : 'Inactivo');
+          return createJsonResponse({ ok: true, message: 'Contrasena temporal actualizada', id: u.empleado_id });
+        }
+      }
+
+      sheet.appendRow([
+        u.empleado_id, // id
+        u.empleado_id, // usuario
+        Utilities.base64Encode(String(u.password_temp || 'itisa123'), Utilities.Charset.UTF_8), // password_hash
+        'temp',  // password_salt
+        'colaborador', // rol
+        u.nombre || '', // nombre
+        'Activo', // estatus
+        new Date(), // fecha_creacion
+        '', // ultimo_acceso
+        u.creado_por || 'RH Admin' // creado_por
+      ]);
+      return createJsonResponse({ ok: true, message: 'Usuario creado', id: u.empleado_id });
+    }
+
+    // 1c. CAMBIAR CONTRASENA
+    if (action === 'changePassword') {
+      const empId = payload.empleado_id;
+      const newPass = payload.nueva_password;
+      if (!empId || !newPass) return createJsonResponse({ error: 'Datos incompletos' });
+
+      const sheet = ss.getSheetByName('Usuarios');
+      const data = sheet.getDataRange().getValues();
+      for (let i = 1; i < data.length; i++) {
+        if (data[i][0] == empId) {
+          sheet.getRange(i + 1, 3).setValue(Utilities.base64Encode(String(newPass), Utilities.Charset.UTF_8));
+          sheet.getRange(i + 1, 4).setValue('');
+          sheet.getRange(i + 1, 9).setValue(new Date());
+          return createJsonResponse({ ok: true, message: 'Contrasena actualizada' });
+        }
+      }
+      return createJsonResponse({ error: 'Usuario no encontrado' });
+    }
+
+    // 1d. SOLICITAR RESET DE CONTRASENA
+    if (action === 'requestPasswordReset') {
+      const empId = payload.empId;
+      if (!empId) return createJsonResponse({ error: 'ID de Empleado requerido' });
+
+      const sheet = ss.getSheetByName('Usuarios');
+      const data = sheet.getDataRange().getValues();
+      for (let i = 1; i < data.length; i++) {
+        const rowId = String(data[i][0]).trim().toLowerCase();
+        if (rowId === String(empId).trim().toLowerCase()) {
+          const ticket = 'TCK-' + Math.floor(1000 + Math.random() * 9000);
+          sheet.getRange(i + 1, 4).setValue(ticket);
+          return createJsonResponse({ ok: true, ticket: ticket });
+        }
+      }
+      return createJsonResponse({ error: 'Usuario no encontrado' });
+    }
+
+    // 1e. COMPLETAR RESET DE CONTRASENA
+    if (action === 'completePasswordReset') {
+      const { ticket, curp, newPassword } = payload;
+      if (!ticket || !curp || !newPassword) return createJsonResponse({ error: 'Datos incompletos' });
+
+      const sheet = ss.getSheetByName('Usuarios');
+      const data = sheet.getDataRange().getValues();
+      let empIdToReset = null;
+      let rowIndex = -1;
+
+      for (let i = 1; i < data.length; i++) {
+        if (String(data[i][3]).trim() === String(ticket).trim()) {
+          empIdToReset = data[i][0];
+          rowIndex = i + 1;
+          break;
+        }
+      }
+
+      if (!empIdToReset) return createJsonResponse({ error: 'Ticket inválido o expirado' });
+
+      const sheetEmp = ss.getSheetByName('Empleados');
+      const empData = sheetEmp.getDataRange().getValues();
+      let curpMatch = false;
+      const headers = empData[0];
+      const curpColIdx = headers.findIndex(h => String(h).toLowerCase() === 'curp');
+
+      for (let j = 1; j < empData.length; j++) {
+        if (String(empData[j][0]).trim().toLowerCase() === String(empIdToReset).trim().toLowerCase()) {
+          if (curpColIdx !== -1 && String(empData[j][curpColIdx]).trim().toLowerCase() === String(curp).trim().toLowerCase()) {
+            curpMatch = true;
+          }
+          break;
+        }
+      }
+
+      if (!curpMatch) return createJsonResponse({ error: 'Validación CURP fallida.' });
+
+      sheet.getRange(rowIndex, 3).setValue(Utilities.base64Encode(String(newPassword), Utilities.Charset.UTF_8));
+      sheet.getRange(rowIndex, 4).setValue('');
+      sheet.getRange(rowIndex, 9).setValue(new Date());
+
+      return createJsonResponse({ ok: true, message: 'Contrasena restablecida con exito' });
+    }
 
     // 1. GUARDAR O ACTUALIZAR EMPLEADO
     if (action === 'saveEmployee') {
@@ -376,6 +581,152 @@ function doPost(e) {
       return createJsonResponse({ ok: true, message: 'Configuración guardada en Sheets' });
     }
 
+    // 8b. CAPACITACIÓN DC-3
+    if (action === 'saveTraining') {
+      const t = payload.training || payload;
+      const sheet = ss.getSheetByName('Capacitacion_DC3');
+      if (sheet) {
+        sheet.appendRow([
+          t.id, t.employeeId, t.employeeName, t.courseName, t.dc3Folio,
+          t.hours, t.completionDate, t.expiryDate || 'Permanente', t.instructor || ''
+        ]);
+      }
+      return createJsonResponse({ ok: true, message: 'Capacitación DC-3 guardada en Sheets' });
+    }
+
+    // 8c. EVALUACIONES Y NOM-035
+    if (action === 'saveEvaluation') {
+      const ev = payload.evaluation || payload;
+      const sheet = ss.getSheetByName('Evaluaciones_NOM035');
+      if (sheet) {
+        sheet.appendRow([
+          ev.id, ev.employeeId, ev.employeeName, ev.type, ev.period,
+          ev.score, ev.riskLevel, ev.notes || '', ev.date
+        ]);
+      }
+      return createJsonResponse({ ok: true, message: 'Evaluación guardada en Sheets' });
+    }
+
+    // 8d. ACTIVOS Y EPP
+    if (action === 'saveAsset') {
+      const a = payload.asset || payload;
+      const sheet = ss.getSheetByName('Activos_EPP');
+      if (sheet) {
+        const data = sheet.getDataRange().getValues();
+        for (let i = 1; i < data.length; i++) {
+          if (data[i][0] == a.id) {
+            sheet.getRange(i + 1, 8).setValue(a.status);
+            return createJsonResponse({ ok: true, message: 'Activo actualizado en Sheets' });
+          }
+        }
+        sheet.appendRow([
+          a.id, a.employeeId, a.employeeName, a.category, a.itemName,
+          a.serialNumber || 'S/N', a.assignedDate, a.status
+        ]);
+      }
+      return createJsonResponse({ ok: true, message: 'Activo guardado en Sheets' });
+    }
+
+    // 8e. BITÁCORA DE AUDITORÍA
+    if (action === 'saveAudit') {
+      const aud = payload.audit || payload;
+      const sheet = ss.getSheetByName('Auditoria_Asistencia');
+      if (sheet) {
+        sheet.appendRow([
+          aud.id, aud.timestamp, aud.employeeId, aud.employeeName, aud.action,
+          aud.field, aud.oldValue || '', aud.newValue || '', aud.reason || '', aud.actor || 'Admin'
+        ]);
+      }
+      return createJsonResponse({ ok: true, message: 'Auditoría guardada en Sheets' });
+    }
+
+    // 8f. RECLUTAMIENTO Y SELECCIÓN (ATS)
+    if (action === 'saveCandidate') {
+      const c = payload.candidate || payload;
+      const sheet = ss.getSheetByName('Reclutamiento');
+      if (sheet) {
+        const data = sheet.getDataRange().getValues();
+        for (let i = 1; i < data.length; i++) {
+          if (data[i][0] == c.id) {
+            sheet.getRange(i + 1, 8).setValue(c.stage);
+            sheet.getRange(i + 1, 9).setValue(c.interviewDate || '');
+            sheet.getRange(i + 1, 10).setValue(c.notes || '');
+            return createJsonResponse({ ok: true, message: 'Candidato actualizado en Sheets' });
+          }
+        }
+        sheet.appendRow([
+          c.id, c.vacancy, c.department, c.candidateName, c.phone || '',
+          c.email || '', c.expectedSalary || 0, c.stage, c.interviewDate || '',
+          c.notes || '', c.appliedDate
+        ]);
+      }
+      return createJsonResponse({ ok: true, message: 'Candidato guardado en Sheets' });
+    }
+
+
+    // 9. SUBIR DOCUMENTO DE EXPEDIENTE (Colaborador)
+    if (action === 'uploadDocument') {
+      const { empleado_id, doc_name, file_base64, file_mime, file_name } = payload;
+      if (!empleado_id || !doc_name || !file_base64) {
+        return createJsonResponse({ error: 'Faltan datos: empleado_id, doc_name, file_base64' });
+      }
+
+      // 1. Guardar el archivo en Google Drive
+      let fileUrl = '';
+      try {
+        const folder = DriveApp.getFolderById(FOLDER_ID);
+        
+        // Crear subcarpeta del empleado si no existe
+        let empFolder;
+        const subFolders = folder.getFoldersByName(empleado_id);
+        if (subFolders.hasNext()) {
+          empFolder = subFolders.next();
+        } else {
+          empFolder = folder.createFolder(empleado_id);
+        }
+
+        const decoded = Utilities.base64Decode(file_base64);
+        const blob = Utilities.newBlob(decoded, file_mime || 'application/octet-stream', file_name || doc_name);
+        const driveFile = empFolder.createFile(blob);
+        driveFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        fileUrl = driveFile.getUrl();
+      } catch (driveErr) {
+        return createJsonResponse({ error: 'Error al guardar en Drive: ' + driveErr.toString() });
+      }
+
+      // 2. Marcar el documento como entregado en la hoja Empleados
+      const empSheet = ss.getSheetByName('Empleados');
+      if (empSheet) {
+        const data = empSheet.getDataRange().getValues();
+        const headers = data[0];
+        const idCol = headers.indexOf('id');
+        const docsColName = 'expediente_docs';
+        let docsCol = headers.indexOf(docsColName);
+
+        // Si no existe la columna, crearla
+        if (docsCol === -1) {
+          empSheet.getRange(1, headers.length + 1).setValue(docsColName);
+          docsCol = headers.length;
+          data[0].push(docsColName);
+        }
+
+        for (let i = 1; i < data.length; i++) {
+          if (String(data[i][idCol]) === String(empleado_id)) {
+            let docsObj = {};
+            const rawDocs = data[i][docsCol];
+            if (rawDocs) {
+              try { docsObj = JSON.parse(rawDocs); } catch(e) { docsObj = {}; }
+            }
+            docsObj[doc_name] = true;
+            empSheet.getRange(i + 1, docsCol + 1).setValue(JSON.stringify(docsObj));
+            break;
+          }
+        }
+      }
+
+      return createJsonResponse({ ok: true, url: fileUrl, message: 'Documento subido correctamente.' });
+    }
+
     return createJsonResponse({ error: 'Acción no reconocida: ' + action });
   } catch(err) {
     return createJsonResponse({ error: err.toString() });
@@ -426,3 +777,5 @@ function doOptions(e) {
   return ContentService.createTextOutput('')
     .setMimeType(ContentService.MimeType.JSON);
 }
+
+

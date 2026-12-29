@@ -14,17 +14,21 @@ import {
   Phone, 
   Shield, 
   CreditCard,
-  UserPlus
+  UserPlus,
+  Badge,
+  FileCheck,
+  Download
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { 
   type Employee, 
+  type AttendanceRecord,
   initialEmployees, 
   getStoredData, 
   saveStoredData 
 } from '../data/mockData';
 import { syncSaveEmployee } from '../services/api';
-import { FaceEnrollModal } from '../components/FaceEnrollModal';
-import { Camera } from 'lucide-react';
+import FaceEnrollment from '../components/FaceEnrollment';
 
 export default function Employees() {
   const [searchTerm, setSearchTerm] = useState('');
@@ -33,17 +37,27 @@ export default function Employees() {
   const [employees, setEmployees] = useState<Employee[]>(() => 
     getStoredData('employees', initialEmployees)
   );
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>(() => getStoredData('attendance', []));
   const [loading, setLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isGeneratingAccess, setIsGeneratingAccess] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // New hook to refresh time every minute so "Falta" can trigger live
+  const [currentTime, setCurrentTime] = useState(new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setCurrentTime(new Date()), 60000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Modals state
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+  const [activeModalTab, setActiveModalTab] = useState<'info' | 'docs' | 'gafete' | 'biometria'>('info');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEnrollModalOpen, setIsEnrollModalOpen] = useState(false);
 
   // New employee form
-  const [newEmp, setNewEmp] = useState<Partial<Employee>>({
+  const [newEmp, setNewEmp] = useState<Partial<Employee> & { postalCode?: string; contractType?: string; shiftType?: string }>({
     name: '',
     email: '',
     role: '',
@@ -59,7 +73,10 @@ export default function Employees() {
     lunchSchedule: '14:00 - 15:00',
     emergencyContact: '',
     phone: '',
-    bankAccount: ''
+    bankAccount: '',
+    postalCode: '',
+    contractType: 'Indeterminado',
+    shiftType: 'Diurna'
   });
   const [departments, setDepartments] = useState<any[]>([]);
   const [newEmpFaceDescriptor, setNewEmpFaceDescriptor] = useState<number[] | null>(null);
@@ -115,6 +132,7 @@ export default function Employees() {
           emergencyContact: item.emergencyContact || item.contacto_emergencia || '',
           phone: item.phone || item.telefono || '',
           bankAccount: item.bankAccount || item.cuenta_bancaria || '',
+          expediente_docs: item.expediente_docs ? (typeof item.expediente_docs === 'string' ? JSON.parse(item.expediente_docs) : item.expediente_docs) : {},
           faceDescriptor: item.face_descriptor ? JSON.parse(item.face_descriptor) : (item.faceDescriptor || undefined)
         }));
         setEmployees(mappedData);
@@ -186,11 +204,11 @@ export default function Employees() {
     });
   };
 
-  const handleEnrollFace = (descriptor: number[]) => {
+  const handleEnrollFace = (descriptor: number[] | null) => {
     if (!selectedEmployee) return;
     
     // Update local state
-    const updatedEmployee = { ...selectedEmployee, faceDescriptor: descriptor };
+    const updatedEmployee = { ...selectedEmployee, faceDescriptor: descriptor || undefined };
     setSelectedEmployee(updatedEmployee);
     
     // Update list
@@ -295,232 +313,441 @@ export default function Employees() {
         </div>
       </div>
 
-      {/* Employees Table */}
-      <div className="glass-card overflow-hidden">
-        <div className="overflow-x-auto min-h-[300px] relative">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50/80 text-slate-500 text-xs uppercase tracking-wider border-b border-slate-200/80">
-                <th className="px-6 py-4 font-semibold">Colaborador</th>
-                <th className="px-6 py-4 font-semibold">ID</th>
-                <th className="px-6 py-4 font-semibold">Puesto</th>
-                <th className="px-6 py-4 font-semibold">Departamento</th>
-                <th className="px-6 py-4 font-semibold">Turno</th>
-                <th className="px-6 py-4 font-semibold">Estatus</th>
-                <th className="px-6 py-4 font-semibold text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 bg-white">
-              {filteredEmployees.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-slate-400">
-                    <p className="text-base font-medium">No se encontraron colaboradores registrados.</p>
-                  </td>
-                </tr>
-              ) : (
-                filteredEmployees.map((emp) => (
-                  <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors group">
-                    <td className="px-6 py-4">
-                      <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-sm shrink-0">
-                          {emp.name ? emp.name.substring(0, 2).toUpperCase() : 'NA'}
-                        </div>
-                        <div>
-                          <div className="font-semibold text-slate-800 text-sm">{emp.name}</div>
-                          <div className="text-xs text-slate-400">{emp.email}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-xs text-slate-600 font-mono">{emp.id}</td>
-                    <td className="px-6 py-4 text-xs font-medium text-slate-700">{emp.role}</td>
-                    <td className="px-6 py-4 text-xs text-slate-600">
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-slate-100 text-slate-700 font-medium">
-                        {emp.department}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-xs text-slate-500 font-mono">
-                      {emp.shift ? emp.shift.split(' ')[0] : 'Matutino'}
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border ${
-                        emp.status?.toLowerCase() === 'activo' 
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
-                          : emp.status?.toLowerCase() === 'permiso'
-                          ? 'bg-amber-50 text-amber-700 border-amber-200'
-                          : emp.status?.toLowerCase() === 'incapacidad'
-                          ? 'bg-purple-50 text-purple-700 border-purple-200'
-                          : 'bg-slate-50 text-slate-700 border-slate-200'
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${
-                          emp.status?.toLowerCase() === 'activo' 
-                            ? 'bg-emerald-500' 
-                            : emp.status?.toLowerCase() === 'permiso' 
-                            ? 'bg-amber-500' 
-                            : emp.status?.toLowerCase() === 'incapacidad'
-                            ? 'bg-purple-500'
-                            : 'bg-slate-400'
-                        }`}></span>
-                        {emp.status || 'Activo'}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button 
-                          onClick={() => setSelectedEmployee(emp)}
-                          className="px-2.5 py-1.5 text-xs rounded-lg text-primary hover:bg-primary/10 transition-colors font-medium flex items-center gap-1.5"
-                          title="Ver Expediente Digital"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          <span>Expediente</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+
+      {/* Employees Card Grid */}
+      {filteredEmployees.length === 0 ? (
+        <div className="glass-card p-12 flex flex-col items-center justify-center text-center">
+          <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center mb-4">
+            <UserPlus className="w-7 h-7 text-slate-300" />
+          </div>
+          <p className="text-base font-semibold text-slate-500">No se encontraron colaboradores.</p>
+          <p className="text-xs text-slate-400 mt-1">Intenta cambiar los filtros o da de alta un nuevo empleado.</p>
         </div>
-      </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+          {filteredEmployees.map((emp) => {
+            const initials = emp.name ? emp.name.split(' ').map((w: string) => w[0]).slice(0, 2).join('').toUpperCase() : 'NA';
+            // Calculate dynamic "Falta Hoy"
+            const todayStr = currentTime.toISOString().split('T')[0];
+            const hasCheckedIn = attendance.some(a => a.employeeId === emp.id && a.date === todayStr);
+            let isFaltaHoy = false;
+            
+            if (!hasCheckedIn && emp.status === 'Activo') {
+              const shiftMatch = emp.shift?.match(/\((\d{2}:\d{2})/);
+              const shiftStart = shiftMatch ? shiftMatch[1] : '07:00';
+              const [sh, sm] = shiftStart.split(':').map(Number);
+              const currentMins = currentTime.getHours() * 60 + currentTime.getMinutes();
+              const shiftMins = sh * 60 + sm;
+              if (currentMins - shiftMins > 30) {
+                isFaltaHoy = true;
+              }
+            }
 
-      {/* Modal: Expediente Digital Completo */}
+            const isActivo = emp.status?.toLowerCase() === 'activo' && !isFaltaHoy;
+            const isPermiso = emp.status?.toLowerCase() === 'permiso';
+            const isIncapacidad = emp.status?.toLowerCase() === 'incapacidad';
+            
+            let statusColor = 'bg-slate-50 text-slate-600 border-slate-200';
+            let dotColor = 'bg-slate-400';
+            let displayStatus: string = emp.status || 'Activo';
+
+            if (isFaltaHoy) {
+              statusColor = 'bg-red-50 text-red-700 border-red-200';
+              dotColor = 'bg-red-500';
+              displayStatus = 'Falta Hoy';
+            } else if (isActivo) {
+              statusColor = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+              dotColor = 'bg-emerald-500';
+            } else if (isPermiso) {
+              statusColor = 'bg-amber-50 text-amber-700 border-amber-200';
+              dotColor = 'bg-amber-500';
+            } else if (isIncapacidad) {
+              statusColor = 'bg-purple-50 text-purple-700 border-purple-200';
+              dotColor = 'bg-purple-500';
+            }
+
+            // Pick avatar color based on department
+            const avatarColors: Record<string, string> = {
+              'Sistemas': 'bg-indigo-500', 'Producción': 'bg-blue-500', 'Administración': 'bg-violet-500',
+              'Ventas': 'bg-emerald-500', 'RH': 'bg-rose-500', 'Finanzas': 'bg-amber-500',
+            };
+            const avatarBg = avatarColors[emp.department || ''] || 'bg-primary';
+
+            return (
+              <div key={emp.id}
+                onClick={() => {
+                  setSelectedEmployee(emp);
+                  setActiveModalTab('info');
+                }}
+                className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-lg hover:-translate-y-1 hover:border-indigo-200 cursor-pointer transition-all duration-200 overflow-hidden flex flex-col group">
+                {/* Card top accent */}
+                <div className={`h-1 w-full ${avatarBg} group-hover:h-1.5 transition-all`} />
+
+                <div className="p-3.5 flex flex-col flex-1 gap-3">
+                  {/* Avatar + Name */}
+                  <div className="flex items-start gap-2.5">
+                    <div className={`w-9 h-9 rounded-lg ${avatarBg} flex items-center justify-center text-white font-bold text-xs shrink-0 shadow-sm`}>
+                      {initials}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-slate-800 text-sm leading-tight truncate group-hover:text-indigo-700 transition-colors">{emp.name}</p>
+                      <p className="text-[11px] text-slate-500 truncate mt-0.5">{emp.role || '—'}</p>
+                    </div>
+                  </div>
+
+                  {/* Details */}
+                  <div className="space-y-1 flex-1 text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Departamento</span>
+                      <span className="font-semibold text-slate-700">{emp.department || '—'}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">Turno</span>
+                      <span className="font-mono text-slate-600">{emp.shift ? emp.shift.split(' ')[0] : 'Diurno'}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400">ID</span>
+                      <span className="font-mono font-bold text-slate-600">{emp.id}</span>
+                    </div>
+                  </div>
+
+                  {/* Footer: Status only */}
+                  <div className="pt-2 border-t border-slate-100 flex items-center">
+                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border ${statusColor}`}>
+                      <span className={`w-1 h-1 rounded-full ${dotColor}`} />
+                      {displayStatus}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+
       {selectedEmployee && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-primary text-white flex items-center justify-center font-bold text-base">
-                  {selectedEmployee.name.substring(0, 2).toUpperCase()}
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-800">{selectedEmployee.name}</h3>
-                  <p className="text-xs text-slate-500 font-mono">{selectedEmployee.id} • {selectedEmployee.role}</p>
-                </div>
-              </div>
-              <button 
-                onClick={() => setSelectedEmployee(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) setSelectedEmployee(null); }}>
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-5xl border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col md:flex-row max-h-[90vh]">
+            <button onClick={() => setSelectedEmployee(null)}
+              className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors z-10 bg-white/50 backdrop-blur-sm md:bg-transparent">
+              <X className="w-6 h-6" />
+            </button>
+            {(() => {
+              const avatarColors: Record<string, string> = {
+                'Sistemas': 'bg-indigo-500', 'Producción': 'bg-blue-500', 'Administración': 'bg-violet-500',
+                'Ventas': 'bg-emerald-500', 'RH': 'bg-rose-500', 'Finanzas': 'bg-amber-500',
+              };
+              const bg = avatarColors[selectedEmployee.department || ''] || 'bg-indigo-500';
+              const initials2 = selectedEmployee.name?.split(' ').map((w: string) => w[0]).slice(0, 2).join('').toUpperCase() || '??';
+              const isActivo2 = selectedEmployee.status?.toLowerCase() === 'activo';
+              return (
+                <>
+                  {/* Left Column - Identity */}
+                  <div className={`${bg} md:w-1/3 p-6 flex flex-col items-center justify-center text-center relative shrink-0`}>
+                    <div className="w-24 h-24 rounded-3xl bg-white/20 backdrop-blur-sm flex items-center justify-center text-white text-4xl font-black shadow-lg mb-4 mt-4">
+                      {initials2}
+                    </div>
+                    <h3 className="text-xl font-black text-white leading-tight mb-1">{selectedEmployee.name}</h3>
+                    <p className="text-white/80 font-medium text-sm mb-3">{selectedEmployee.role}</p>
+                    
+                    <div className="flex flex-col gap-2 mb-6">
+                      <span className={`inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
+                        isActivo2 ? 'bg-white/20 text-white' : 'bg-white/20 text-white'
+                      }`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${isActivo2 ? 'bg-emerald-300' : 'bg-amber-300'}`} />
+                        {selectedEmployee.status || 'Activo'}
+                      </span>
+                      <span className="text-white/70 text-xs font-mono tracking-wider">{selectedEmployee.id}</span>
+                    </div>
 
-            <div className="px-6 py-3 bg-indigo-50/50 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2 text-indigo-700">
-                <Camera className="w-4 h-4" />
-                <span className="text-sm font-medium">Control Biométrico (FaceID)</span>
-              </div>
-              {selectedEmployee.faceDescriptor ? (
-                <span className="px-3 py-1 bg-emerald-100 text-emerald-700 text-xs font-bold rounded-full flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Enrolado
-                </span>
-              ) : (
-                <button 
-                  onClick={() => setIsEnrollModalOpen(true)}
-                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium rounded-lg transition-colors flex items-center gap-1 shadow-sm"
-                >
-                  <Camera className="w-3.5 h-3.5" /> Enrolar Rostro
-                </button>
-              )}
-            </div>
+                    <div className="w-full flex flex-col gap-2 flex-1 mt-2">
+                      <button onClick={() => setActiveModalTab('info')} className={`w-full text-left px-4 py-3 rounded-xl font-bold flex items-center gap-3 transition-colors text-sm ${activeModalTab === 'info' ? 'bg-white text-indigo-600 shadow-md' : 'text-white/80 hover:bg-white/10 hover:text-white'}`}>
+                        <FileText className="w-4 h-4" /> Información General
+                      </button>
+                      <button onClick={() => setActiveModalTab('docs')} className={`w-full text-left px-4 py-3 rounded-xl font-bold flex items-center gap-3 transition-colors text-sm ${activeModalTab === 'docs' ? 'bg-white text-indigo-600 shadow-md' : 'text-white/80 hover:bg-white/10 hover:text-white'}`}>
+                        <FileCheck className="w-4 h-4" /> Expediente Digital
+                      </button>
+                      <button onClick={() => setActiveModalTab('gafete')} className={`w-full text-left px-4 py-3 rounded-xl font-bold flex items-center gap-3 transition-colors text-sm ${activeModalTab === 'gafete' ? 'bg-white text-indigo-600 shadow-md' : 'text-white/80 hover:bg-white/10 hover:text-white'}`}>
+                        <Badge className="w-4 h-4" /> Gafete Oficial
+                      </button>
+                      <button onClick={() => setActiveModalTab('biometria')} className={`w-full text-left px-4 py-3 rounded-xl font-bold flex items-center gap-3 transition-colors text-sm ${activeModalTab === 'biometria' ? 'bg-white text-indigo-600 shadow-md' : 'text-white/80 hover:bg-white/10 hover:text-white'}`}>
+                        <Shield className="w-4 h-4" /> Biometría y FaceID
+                      </button>
+                    </div>
 
-            <div className="p-6 space-y-5 overflow-y-auto text-sm">
-              {/* Informacion Laboral */}
-              <div>
-                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-primary" />
-                  Información Laboral
-                </h4>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-100 text-xs">
-                  <div>
-                    <span className="text-slate-400 block">Departamento</span>
-                    <span className="font-semibold text-slate-800">{selectedEmployee.department}</span>
+                    <div className="w-full space-y-3 mt-4 pt-4 border-t border-white/20">
+                      <button
+                        disabled={isGeneratingAccess}
+                        onClick={async () => {
+                          setIsGeneratingAccess(true);
+                          const tempPass = `itisa${Math.floor(1000 + Math.random() * 9000)}`;
+                          const url = import.meta.env.VITE_APPS_SCRIPT_URL;
+                          if (!url) { showToast('Error: URL no configurada'); setIsGeneratingAccess(false); return; }
+                          try {
+                            const res = await fetch(`${url}?action=createUser`, {
+                              method: 'POST', redirect: 'follow',
+                              body: JSON.stringify({ action: 'createUser', user: {
+                                empleado_id: selectedEmployee.id, nombre: selectedEmployee.name,
+                                email: selectedEmployee.email, password_temp: tempPass, activo: true, creado_por: 'RH Admin'
+                              }})
+                            });
+                            const data = await res.json();
+                            if (data.ok) {
+                              alert(`🔑 Acceso creado\n\nID: ${selectedEmployee.id}\nContraseña: ${tempPass}\n\n⚠️ Anótala, no se mostrará de nuevo.`);
+                              showToast(`Acceso creado para ${selectedEmployee.name}`);
+                            } else { showToast('Error: ' + (data.error || 'Sin respuesta')); }
+                          } catch { showToast('Error de conexión'); }
+                          finally { setIsGeneratingAccess(false); }
+                        }}
+                        className="w-full flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-600 text-white font-bold px-4 py-3 rounded-xl transition-colors disabled:opacity-50 shadow-lg"
+                      >
+                        {isGeneratingAccess ? <Loader2 className="w-5 h-5 animate-spin" /> : <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" /></svg>}
+                        {isGeneratingAccess ? 'Generando...' : 'Crear Acceso Web'}
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-slate-400 block">Puesto</span>
-                    <span className="font-semibold text-slate-800">{selectedEmployee.role}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Estatus Laboral</span>
-                    <span className="font-semibold text-emerald-700">{selectedEmployee.status}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Fecha de Ingreso</span>
-                    <span className="font-semibold text-slate-800 font-mono">{selectedEmployee.hireDate}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Turno Asignado</span>
-                    <span className="font-semibold text-slate-800">{selectedEmployee.shift}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Horario Laboral</span>
-                    <span className="font-semibold text-slate-800">{selectedEmployee.workSchedule || 'N/A'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Hora de Comida</span>
-                    <span className="font-semibold text-slate-800">{selectedEmployee.lunchSchedule || 'N/A'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Salario Diario Base</span>
-                    <span className="font-bold text-slate-900 font-mono">${selectedEmployee.dailySalary?.toFixed(2) || '0.00'}</span>
-                  </div>
-                </div>
-              </div>
 
-              {/* Datos Fiscales y Seguridad Social */}
-              <div>
-                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                  <Shield className="w-4 h-4 text-primary" />
-                  Identificación Oficial y Seguridad Social (IMSS)
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-100 text-xs font-mono">
-                  <div>
-                    <span className="text-slate-400 font-sans block">CURP</span>
-                    <span className="font-bold text-slate-800">{selectedEmployee.curp || 'N/A'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 font-sans block">RFC</span>
-                    <span className="font-bold text-slate-800">{selectedEmployee.rfc || 'N/A'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 font-sans block">NSS (IMSS)</span>
-                    <span className="font-bold text-slate-800">{selectedEmployee.nss || 'N/A'}</span>
-                  </div>
-                </div>
-              </div>
+                  {/* Right Column - Data */}
+                  <div className="md:w-2/3 flex flex-col p-8 overflow-y-auto bg-slate-50">
+                    
+                    {activeModalTab === 'info' && (
+                      <div className="animate-in fade-in duration-200">
+                        <h4 className="text-sm font-bold text-slate-500 uppercase tracking-wider mb-4 border-b border-slate-200 pb-2">
+                          Información General
+                        </h4>
+                        
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
+                          {[
+                            { label: 'Departamento', value: selectedEmployee.department },
+                            { label: 'Fecha de Ingreso', value: selectedEmployee.hireDate, mono: true },
+                            { label: 'Turno', value: selectedEmployee.shift || 'Diurno' },
+                            { label: 'Horario', value: selectedEmployee.workSchedule || '08:00–18:00', mono: true },
+                            { label: 'Teléfono', value: selectedEmployee.phone || '—' },
+                            { label: 'Contacto Emergencia', value: selectedEmployee.emergencyContact || '—' },
+                            { label: 'NSS', value: selectedEmployee.nss || '—', mono: true },
+                            { label: 'CURP', value: selectedEmployee.curp || '—', mono: true },
+                            { label: 'RFC', value: selectedEmployee.rfc || '—', mono: true },
+                            { label: 'Salario Diario', value: selectedEmployee.dailySalary ? `$${Number(selectedEmployee.dailySalary).toFixed(2)}` : '—', mono: true },
+                          ].map(field => (
+                            <div key={field.label} className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm">
+                              <p className="text-[11px] text-slate-400 mb-1.5 uppercase tracking-wider font-semibold">{field.label}</p>
+                              <p className={`font-bold text-slate-800 text-sm ${field.mono ? 'font-mono tracking-tight' : ''}`}>{field.value}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
-              {/* Contacto y Cuentas */}
-              <div>
-                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                  <CreditCard className="w-4 h-4 text-primary" />
-                  Dispersión Bancaria y Contacto
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-100 text-xs">
-                  <div>
-                    <span className="text-slate-400 block">Cuenta Bancaria para Nómina</span>
-                    <span className="font-mono font-semibold text-slate-800">{selectedEmployee.bankAccount || 'Pendiente'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Teléfono Móvil</span>
-                    <span className="font-semibold text-slate-800">{selectedEmployee.phone || 'Pendiente'}</span>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-slate-400 block">Contacto de Emergencia</span>
-                    <span className="font-semibold text-slate-800">{selectedEmployee.emergencyContact || 'Pendiente'}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+                    {activeModalTab === 'docs' && (
+                      <div className="animate-in fade-in duration-200">
+                        <h4 className="text-sm font-bold text-slate-500 uppercase tracking-wider flex items-center gap-2 mb-4 border-b border-slate-200 pb-2">
+                          <FileCheck className="w-4 h-4" /> Expediente Digital
+                        </h4>
+                        
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {[
+                            'Identificación Oficial (INE)', 'Comprobante de Domicilio', 'Acta de Nacimiento', 
+                            'Constancia de Situación Fiscal (RFC)', 'Número de Seguridad Social (NSS)', 
+                            'CURP (Formato Reciente)', 'Comprobante de Estudios', 'Cartas de Recomendación (2)', 
+                            'Aviso de Retención Infonavit'
+                          ].map(doc => {
+                            const docs = (selectedEmployee as any).expediente_docs || {};
+                            const val = docs[doc];
+                            const ok = val === true || typeof val === 'string';
+                            return (
+                              <div key={doc} className="flex justify-between items-center text-[13px] p-3.5 rounded-xl border border-slate-200 bg-white shadow-sm hover:border-indigo-300 transition-colors">
+                                <span className="font-medium text-slate-700 truncate mr-3">{doc}</span>
+                                {ok ? (
+                                  typeof val === 'string' ? (
+                                    <a href={val} target="_blank" rel="noreferrer" className="text-indigo-600 font-bold hover:underline shrink-0 bg-indigo-50 px-2 py-1 rounded-md text-xs">Ver</a>
+                                  ) : (
+                                    <span className="text-emerald-600 font-bold shrink-0 bg-emerald-50 px-2 py-1 rounded-md text-xs">Listo</span>
+                                  )
+                                ) : (
+                                  <span className="text-slate-400 shrink-0 bg-slate-100 px-2 py-1 rounded-md text-xs">Falta</span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
-            <div className="p-4 border-t border-slate-100 flex justify-end gap-2 bg-slate-50/50">
-              <button 
-                type="button" 
-                onClick={() => setSelectedEmployee(null)}
-                className="btn-primary"
-              >
-                Cerrar Expediente
-              </button>
-            </div>
+                    {activeModalTab === 'gafete' && (
+                      <div className="animate-in fade-in duration-200">
+                        <h4 className="text-sm font-bold text-slate-500 uppercase tracking-wider flex items-center gap-2 mb-4 border-b border-slate-200 pb-2">
+                          <Badge className="w-4 h-4" /> Gafete Oficial
+                        </h4>
+                        
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col items-center gap-6">
+                          <div className="text-center w-full">
+                            <p className="font-bold text-slate-800 text-base">Credencial de Empleado (ITISA)</p>
+                            <p className="text-sm text-slate-500 mt-1">Vista previa del gafete. Útil para grabar en LightBurn.</p>
+                          </div>
+                          
+                          {/* Contenedor del SVG */}
+                          <div id="gafete-svg-container" className="bg-white shadow-md border border-slate-200 rounded-lg overflow-hidden flex justify-center items-center p-2">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="340" height="215" viewBox="0 0 340 215">
+                              {/* Fondo blanco y borde exterior grueso */}
+                              <rect x="0" y="0" width="340" height="215" fill="white" stroke="black" strokeWidth="5" rx="8" />
+                              
+                              {/* Barra superior */}
+                              <path d="M 0 8 Q 0 0 8 0 L 332 0 Q 340 0 340 8 L 340 45 L 0 45 Z" fill="#f8fafc" stroke="black" strokeWidth="1" />
+                              <line x1="0" y1="45" x2="340" y2="45" stroke="black" strokeWidth="4"/>
+                              
+                              {/* Logo ITISA Oficial Vectorizado para LightBurn */}
+                              <g transform="translate(15, 8)">
+                                {/* Círculo Rojo Superior */}
+                                <path d="M 0.14 12 A 14 14 0 0 1 27.86 12 Z" fill="#E3000F" />
+                                {/* Círculo Azul Inferior */}
+                                <path d="M 0.14 16 A 14 14 0 0 0 27.86 16 Z" fill="#001B54" />
+                                {/* Texto ITISA */}
+                                <text x="35" y="24" fontFamily="Arial, sans-serif" fontWeight="900" fontSize="24" letterSpacing="4" fill="black">ITISA</text>
+                              </g>
+
+                              {/* Título derecho */}
+                              <text x="325" y="27" fontFamily="Arial, sans-serif" fontWeight="bold" fontSize="9" letterSpacing="1" fill="black" textAnchor="end">CREDENCIAL OFICIAL</text>
+                              
+                              {/* Línea divisoria vertical para el QR */}
+                              <line x1="220" y1="45" x2="220" y2="215" stroke="black" strokeWidth="3"/>
+                              
+                              {/* ZONA IZQUIERDA: DATOS EMPLEADO */}
+                              <g transform="translate(15, 75)">
+                                {/* Nombre (Autodivisión de líneas) */}
+                                {(() => {
+                                  const words = (selectedEmployee.name || '').split(' ');
+                                  let line1 = '', line2 = '';
+                                  if (words.length <= 2) {
+                                    line1 = words.join(' ');
+                                  } else if (words.length === 3) {
+                                    line1 = words.slice(0, 2).join(' ');
+                                    line2 = words[2];
+                                  } else {
+                                    line1 = words.slice(0, 2).join(' ');
+                                    line2 = words.slice(2, 4).join(' ');
+                                  }
+                                  return (
+                                    <>
+                                      <text x="0" y="0" fontFamily="Arial, sans-serif" fontWeight="900" fontSize="16" fill="black" style={{textTransform: "uppercase"}}>{line1}</text>
+                                      {line2 && <text x="0" y="20" fontFamily="Arial, sans-serif" fontWeight="900" fontSize="16" fill="black" style={{textTransform: "uppercase"}}>{line2}</text>}
+                                    </>
+                                  );
+                                })()}
+                                
+                                {/* Puesto */}
+                                <text x="0" y="55" fontFamily="Arial, sans-serif" fontWeight="600" fontSize="13" fill="black">{selectedEmployee.role}</text>
+                                
+                                {/* Departamento */}
+                                <rect x="0" y="72" width="100" height="22" fill="none" stroke="black" strokeWidth="2" rx="4"/>
+                                <text x="50" y="87" fontFamily="Arial, sans-serif" fontWeight="900" fontSize="11" fill="black" textAnchor="middle">{selectedEmployee.department}</text>
+                                
+                                {/* ID */}
+                                <text x="0" y="120" fontFamily="monospace" fontWeight="900" fontSize="16" fill="black">ID: {selectedEmployee.id}</text>
+                              </g>
+                              
+                              {/* ZONA DERECHA: QR */}
+                              <g transform="translate(225, 60)">
+                                <g transform="translate(5, 5)">
+                                  <QRCodeSVG value={selectedEmployee.id} size={95} level="H" includeMargin={false} />
+                                </g>
+                              </g>
+                            </svg>
+                          </div>
+
+                          <div className="flex gap-4 w-full">
+                            <button 
+                              onClick={() => {
+                                const svgElement = document.getElementById('gafete-svg-container')?.querySelector('svg');
+                                if (!svgElement) return;
+                                
+                                const svgString = svgElement.outerHTML;
+                                const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = `gafete_${selectedEmployee.id}.svg`;
+                                document.body.appendChild(a);
+                                a.click();
+                                document.body.removeChild(a);
+                                URL.revokeObjectURL(url);
+                                showToast('SVG exportado para LightBurn');
+                              }}
+                              className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-slate-800 hover:bg-slate-900 text-white rounded-xl font-bold text-sm transition-colors shadow-sm"
+                            >
+                              <Download className="w-5 h-5" /> Exportar SVG (LightBurn)
+                            </button>
+                            
+                            <button 
+                              onClick={() => {
+                                const svgContent = document.getElementById('gafete-svg-container')?.innerHTML;
+                                if (!svgContent) return;
+                                const win = window.open('', '_blank');
+                                win?.document.write(`
+                                  <html>
+                                    <head>
+                                      <title>Gafete - ${selectedEmployee.name}</title>
+                                      <style>
+                                        body { display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: #fff; }
+                                        @media print { @page { margin: 0; } }
+                                      </style>
+                                    </head>
+                                    <body>
+                                      ${svgContent}
+                                      <script>setTimeout(() => window.print(), 500);</script>
+                                    </body>
+                                  </html>
+                                `);
+                              }}
+                              className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-sm transition-colors shadow-sm"
+                            >
+                              <Badge className="w-5 h-5" /> Imprimir / PDF
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {activeModalTab === 'biometria' && (
+                      <div className="animate-in fade-in duration-200">
+                        <h4 className="text-sm font-bold text-slate-500 uppercase tracking-wider flex items-center gap-2 mb-4 border-b border-slate-200 pb-2">
+                          <Shield className="w-4 h-4" /> Registro Biométrico (FaceID)
+                        </h4>
+                        
+                        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col items-center gap-6">
+                          <div className="text-center w-full">
+                            <p className="font-bold text-slate-800 text-base">Autenticación Facial (Anti-Fraude)</p>
+                            <p className="text-sm text-slate-500 mt-1">Registra el rostro del colaborador para evitar que otra persona cheque por él en el Kiosco.</p>
+                          </div>
+
+                          {selectedEmployee.faceDescriptor && selectedEmployee.faceDescriptor.length > 0 ? (
+                            <div className="flex flex-col items-center gap-3 w-full">
+                              <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center shadow-inner">
+                                <CheckCircle2 className="w-8 h-8" />
+                              </div>
+                              <p className="font-bold text-emerald-700">Rostro registrado correctamente</p>
+                              <p className="text-xs text-emerald-600 text-center max-w-sm">La huella matemática del rostro está respaldada en la base de datos y lista para usarse en el kiosco.</p>
+                              <button 
+                                onClick={() => handleEnrollFace(null)}
+                                className="text-sm text-slate-500 underline hover:text-slate-700 mt-4 font-medium transition-colors"
+                              >
+                                Volver a escanear rostro
+                              </button>
+                            </div>
+                          ) : (
+                            <FaceEnrollment 
+                              employeeName={selectedEmployee.name}
+                              onEnrollmentSuccess={handleEnrollFace} 
+                            />
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -737,37 +964,52 @@ export default function Employees() {
                     className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white font-mono"
                   />
                 </div>
-              </div>
 
-              {/* --- Registro Biométrico (FaceID) dentro del formulario --- */}
-              <div className="sm:col-span-2 border-t border-dashed border-slate-200 pt-4">
-                <label className="block text-xs font-semibold text-slate-600 mb-2 uppercase tracking-wider flex items-center gap-1.5">
-                  <Camera className="w-4 h-4 text-indigo-500" />
-                  Foto Biométrica (FaceID) <span className="text-slate-400 font-normal normal-case">&mdash; Opcional, pero recomendado</span>
-                </label>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
+                    C.P. Fiscal (CFDI 4.0)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={5}
+                    placeholder="Ej. 06000"
+                    value={newEmp.postalCode || ''}
+                    onChange={(e) => setNewEmp({ ...newEmp, postalCode: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white font-mono"
+                  />
+                </div>
 
-                {newEmpFaceDescriptor ? (
-                  <div className="flex items-center gap-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                    <div className="flex-1">
-                      <p className="text-sm font-semibold text-emerald-800">Rostro capturado correctamente</p>
-                      <p className="text-xs text-emerald-600">El empleado podrá usar el reloj checador de inmediato.</p>
-                    </div>
-                    <button type="button" onClick={() => setNewEmpFaceDescriptor(null)} className="text-xs text-emerald-700 underline">
-                      Repetir
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShowInlineEnroll(true)}
-                    className="w-full flex items-center justify-center gap-2 py-3 px-4 border-2 border-dashed border-indigo-300 text-indigo-600 rounded-xl hover:bg-indigo-50 transition-colors text-sm font-medium"
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
+                    Tipo de Contrato LFT
+                  </label>
+                  <select
+                    value={newEmp.contractType || 'Indeterminado'}
+                    onChange={(e) => setNewEmp({ ...newEmp, contractType: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
                   >
-                    <Camera className="w-4 h-4" />
-                    Capturar Rostro con Cámara
-                  </button>
-                )}
+                    <option value="Indeterminado">Tiempo Indeterminado</option>
+                    <option value="Determinado">Tiempo Determinado</option>
+                    <option value="Prueba">Periodo de Prueba / Capacitación</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
+                    Tipo de Jornada LFT
+                  </label>
+                  <select
+                    value={newEmp.shiftType || 'Diurna'}
+                    onChange={(e) => setNewEmp({ ...newEmp, shiftType: e.target.value })}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
+                  >
+                    <option value="Diurna">Diurna (06:00 - 20:00)</option>
+                    <option value="Nocturna">Nocturna (20:00 - 06:00)</option>
+                    <option value="Mixta">Mixta</option>
+                  </select>
+                </div>
               </div>
+
 
               <div className="pt-2 flex justify-end gap-2">
                 <button 
@@ -789,25 +1031,6 @@ export default function Employees() {
         </div>
       )}
 
-      {selectedEmployee && (
-        <FaceEnrollModal
-          isOpen={isEnrollModalOpen}
-          onClose={() => setIsEnrollModalOpen(false)}
-          employeeName={selectedEmployee.name}
-          onEnroll={handleEnrollFace}
-        />
-      )}
-
-      {/* FaceEnrollModal para el formulario de nuevo empleado */}
-      <FaceEnrollModal
-        isOpen={showInlineEnroll}
-        onClose={() => setShowInlineEnroll(false)}
-        employeeName={newEmp.name || 'Nuevo Empleado'}
-        onEnroll={(descriptor) => {
-          setNewEmpFaceDescriptor(descriptor);
-          setShowInlineEnroll(false);
-        }}
-      />
     </div>
   );
 }

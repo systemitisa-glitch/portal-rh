@@ -24,6 +24,10 @@ export default function Overtime() {
   const [records, setRecords] = useState<OvertimeRecord[]>(() => 
     getStoredData('overtime', initialOvertime)
   );
+  
+  // Usar empleados reales de la base de datos local
+  const storedEmployees = useMemo(() => getStoredData('employees', initialEmployees), []);
+
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('Todos');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -31,7 +35,7 @@ export default function Overtime() {
 
   // New overtime request modal state
   const [newRequest, setNewRequest] = useState({
-    employeeId: initialEmployees[0]?.id || '',
+    employeeId: storedEmployees[0]?.id || '',
     date: '2026-09-10',
     startTime: '15:00',
     endTime: '18:00',
@@ -68,7 +72,7 @@ export default function Overtime() {
 
   const handleCreateRequest = (e: React.FormEvent) => {
     e.preventDefault();
-    const emp = initialEmployees.find(e => e.id === newRequest.employeeId);
+    const emp = storedEmployees.find((e: any) => e.id === newRequest.employeeId);
     if (!emp) return;
 
     const newRec: OvertimeRecord = {
@@ -90,7 +94,7 @@ export default function Overtime() {
     saveStoredData('overtime', updated);
     setIsModalOpen(false);
     setNewRequest({
-      employeeId: initialEmployees[0]?.id || '',
+      employeeId: storedEmployees[0]?.id || '',
       date: '2026-09-10',
       startTime: '15:00',
       endTime: '18:00',
@@ -117,6 +121,27 @@ export default function Overtime() {
   const doubleHours = records.filter(r => r.type.includes('Doble') && r.status === 'Autorizado').reduce((sum, r) => sum + r.totalHours, 0);
   const tripleHours = records.filter(r => r.type.includes('Triple') && r.status === 'Autorizado').reduce((sum, r) => sum + r.totalHours, 0);
   const pendingCount = records.filter(r => r.status === 'Pendiente').length;
+
+  // Calculo de horas por colaborador (para la barra de progreso de LFT)
+  // LFT: 9 horas dobles máximo a la semana.
+  const hoursByEmployee = useMemo(() => {
+    const totals: Record<string, { double: number, triple: number }> = {};
+    records.forEach(r => {
+      if (r.status === 'Rechazado') return; // Solo contamos autorizadas y pendientes para el riesgo
+      if (!totals[r.employeeId]) totals[r.employeeId] = { double: 0, triple: 0 };
+      
+      if (r.type.includes('Doble')) totals[r.employeeId].double += r.totalHours;
+      if (r.type.includes('Triple')) totals[r.employeeId].triple += r.totalHours;
+    });
+    return totals;
+  }, [records]);
+
+  // Agrupación Kanban
+  const kanbanColumns = [
+    { id: 'Pendiente', title: 'Por Autorizar', color: 'text-amber-600', bg: 'bg-amber-50', border: 'border-amber-200' },
+    { id: 'Autorizado', title: 'Autorizadas (Prenómina)', color: 'text-emerald-600', bg: 'bg-emerald-50', border: 'border-emerald-200' },
+    { id: 'Rechazado', title: 'Rechazadas', color: 'text-red-600', bg: 'bg-red-50', border: 'border-red-200' },
+  ];
 
   return (
     <div className="space-y-6">
@@ -230,102 +255,104 @@ export default function Overtime() {
         </div>
       </div>
 
-      {/* Overtime Table */}
-      <div className="glass-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-slate-50/80 text-slate-500 text-xs uppercase tracking-wider border-b border-slate-200/80">
-                <th className="px-6 py-3.5 font-semibold">Colaborador</th>
-                <th className="px-6 py-3.5 font-semibold">Fecha</th>
-                <th className="px-6 py-3.5 font-semibold">Horario Extra</th>
-                <th className="px-6 py-3.5 font-semibold text-center">Horas</th>
-                <th className="px-6 py-3.5 font-semibold">Clasificación LFT</th>
-                <th className="px-6 py-3.5 font-semibold">Motivo Operativo</th>
-                <th className="px-6 py-3.5 font-semibold">Estado</th>
-                <th className="px-6 py-3.5 font-semibold text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 bg-white">
-              {filteredRecords.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
-                    <p className="text-base font-medium">No se encontraron registros de tiempo extra.</p>
-                  </td>
-                </tr>
-              ) : (
-                filteredRecords.map((r) => (
-                  <tr key={r.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="px-6 py-4">
-                      <div className="font-semibold text-slate-800 text-sm">{r.employeeName}</div>
-                      <div className="text-xs text-slate-400 font-mono">{r.employeeId} • {r.department}</div>
-                    </td>
-                    <td className="px-6 py-4 text-xs font-mono text-slate-600">
-                      {r.date}
-                    </td>
-                    <td className="px-6 py-4 text-xs font-mono text-slate-700">
-                      {r.startTime} a {r.endTime}
-                    </td>
-                    <td className="px-6 py-4 text-center">
-                      <span className="font-bold text-slate-800 text-sm">{r.totalHours}</span>
-                      <span className="text-xs text-slate-400 ml-1">hrs</span>
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold ${
-                        r.type.includes('Doble')
-                          ? 'bg-blue-50 text-blue-700 border border-blue-100'
-                          : 'bg-purple-50 text-purple-700 border border-purple-100'
-                      }`}>
-                        {r.type}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-xs text-slate-600 max-w-xs truncate" title={r.motive}>
-                      {r.motive}
-                    </td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium border ${
-                        r.status === 'Autorizado'
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : r.status === 'Pendiente'
-                          ? 'bg-amber-50 text-amber-700 border-amber-200'
-                          : 'bg-red-50 text-red-700 border-red-200'
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full mr-1.5 ${
-                          r.status === 'Autorizado' ? 'bg-emerald-500' : r.status === 'Pendiente' ? 'bg-amber-500' : 'bg-red-500'
-                        }`}></span>
-                        {r.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-right">
-                      {r.status === 'Pendiente' ? (
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => handleStatusChange(r.id, 'Autorizado')}
-                            className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors"
-                            title="Autorizar Horas Extras"
-                          >
-                            <Check className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleStatusChange(r.id, 'Rechazado')}
-                            className="p-1.5 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 transition-colors"
-                            title="Rechazar"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
+      {/* Kanban Board */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {kanbanColumns.map(col => {
+          const colRecords = filteredRecords.filter(r => r.status === col.id);
+          
+          return (
+            <div key={col.id} className={`rounded-2xl border ${col.border} bg-white shadow-sm overflow-hidden flex flex-col`}>
+              <div className={`${col.bg} px-4 py-3 border-b ${col.border} flex items-center justify-between`}>
+                <h3 className={`font-bold ${col.color}`}>{col.title}</h3>
+                <span className="bg-white text-xs font-bold px-2 py-0.5 rounded-full shadow-sm text-slate-600">
+                  {colRecords.length}
+                </span>
+              </div>
+              
+              <div className="p-4 space-y-4 bg-slate-50/50 flex-1 min-h-[300px]">
+                {colRecords.length === 0 && (
+                  <div className="text-center py-8 text-slate-400 text-sm">
+                    No hay registros en esta columna.
+                  </div>
+                )}
+                
+                {colRecords.map(r => {
+                  const empTotals = hoursByEmployee[r.employeeId] || { double: 0, triple: 0 };
+                  // 9 hours is the limit for double.
+                  const isExceeding = empTotals.double >= 9;
+                  const progressPct = Math.min((empTotals.double / 9) * 100, 100);
+
+                  return (
+                    <div key={r.id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow">
+                      <div className="flex justify-between items-start mb-2">
+                        <div>
+                          <p className="text-sm font-bold text-slate-800">{r.employeeName}</p>
+                          <p className="text-[11px] text-slate-500">{r.department}</p>
                         </div>
-                      ) : (
-                        <span className="text-xs text-slate-400 italic">
-                          {r.authorizedBy ? 'Aprobado' : 'Finalizado'}
+                        <span className={`text-[10px] font-bold px-2 py-1 rounded-md ${
+                          r.type.includes('Doble') ? 'bg-blue-50 text-blue-700 border border-blue-100' : 'bg-purple-50 text-purple-700 border border-purple-100'
+                        }`}>
+                          {r.totalHours}h {r.type.includes('Doble') ? 'Dobles' : 'Triples'}
                         </span>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                      </div>
+                      
+                      <div className="text-xs text-slate-600 mb-3 flex items-center gap-2">
+                        <Clock className="w-3.5 h-3.5" />
+                        {r.date} | {r.startTime} a {r.endTime}
+                      </div>
+
+                      <div className="text-xs text-slate-600 mb-3 bg-slate-50 p-2 rounded-lg border border-slate-100 italic">
+                        "{r.motive}"
+                      </div>
+                      
+                      {/* LFT Progress Bar */}
+                      <div className="mb-4">
+                        <div className="flex justify-between items-end mb-1">
+                          <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Límite LFT (9h Dobles)</span>
+                          <span className={`text-[10px] font-bold ${isExceeding ? 'text-red-500' : 'text-slate-700'}`}>
+                            {empTotals.double}h / 9h
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden flex">
+                          <div 
+                            className={`h-full transition-all duration-500 ${isExceeding ? 'bg-red-500' : progressPct > 70 ? 'bg-amber-500' : 'bg-blue-500'}`} 
+                            style={{ width: `${progressPct}%` }}
+                          />
+                        </div>
+                        {empTotals.triple > 0 && (
+                          <div className="mt-1 text-[10px] font-medium text-purple-600 flex justify-end">
+                            + {empTotals.triple}h Triples acumuladas
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                        {r.status === 'Pendiente' ? (
+                          <div className="flex gap-2 w-full">
+                            <button 
+                              onClick={() => handleStatusChange(r.id, 'Rechazado')}
+                              className="flex-1 py-1.5 text-xs font-semibold rounded-lg bg-red-50 text-red-600 hover:bg-red-100 transition-colors">
+                              Rechazar
+                            </button>
+                            <button 
+                              onClick={() => handleStatusChange(r.id, 'Autorizado')}
+                              className="flex-1 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 transition-colors">
+                              Aprobar
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="w-full text-center text-xs text-slate-400 italic">
+                            {r.authorizedBy ? `Aprobado por ${r.authorizedBy.split('(')[0]}` : 'Finalizado'}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Modal: Solicitar Horas Extras */}
@@ -356,7 +383,7 @@ export default function Overtime() {
                   onChange={(e) => setNewRequest({ ...newRequest, employeeId: e.target.value })}
                   required
                 >
-                  {initialEmployees.map(emp => (
+                  {storedEmployees.map((emp: any) => (
                     <option key={emp.id} value={emp.id}>
                       {emp.name} ({emp.id} - {emp.department})
                     </option>

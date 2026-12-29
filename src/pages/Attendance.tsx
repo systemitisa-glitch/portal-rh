@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { 
   Clock, 
   CheckCircle2, 
@@ -6,117 +6,175 @@ import {
   XCircle, 
   Search, 
   Filter, 
-  Download, 
-  Plus, 
+  Download,
+  History,
+  ShieldCheck, 
   Calendar,
   AlertCircle,
   X,
   Fingerprint,
-  MapPin
+  MapPin,
+  Camera
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { 
   type AttendanceRecord, 
   initialAttendance, 
   initialEmployees, 
-  getStoredData, 
-  saveStoredData 
+  getStoredData 
 } from '../data/mockData';
-import { syncSaveAttendance } from '../services/api';
+
+import { getAttendanceAudits, type AttendanceAuditEntry } from '../utils/auditLog';
 
 export default function Attendance() {
-  const [records, setRecords] = useState<AttendanceRecord[]>(() => 
-    getStoredData('attendance', initialAttendance)
-  );
+  const [records, setRecords] = useState<AttendanceRecord[]>(() => {
+    const data = getStoredData('attendance', initialAttendance);
+    return Array.isArray(data) ? data : [];
+  });
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDept, setSelectedDept] = useState('Todos');
   const [selectedStatus, setSelectedStatus] = useState('Todos');
-  const [selectedDate, setSelectedDate] = useState('2026-09-09');
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  
+  // Por defecto usa la fecha de hoy para inicializar
+  const today = new Date().toISOString().split('T')[0];
+  const [selectedDate, setSelectedDate] = useState(today);
+  const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
+  const [showAuditModal, setShowAuditModal] = useState(false);
+  const [auditEntries, setAuditEntries] = useState<AttendanceAuditEntry[]>([]);
+
+  const handleOpenAudit = () => {
+    setAuditEntries(getAttendanceAudits());
+    setShowAuditModal(true);
+  };
+
+  const handleBackupLFT = () => {
+    const headers = ['ID', 'EmpleadoID', 'Nombre', 'Departamento', 'Fecha', 'Entrada', 'SalidaComida', 'RegresoComida', 'Salida', 'Estatus', 'VerificadoFace', 'Lat', 'Lng'];
+    const rows = records.map(r => [
+      r.id, r.employeeId, `"${r.employeeName}"`, `"${r.department}"`, r.date,
+      r.checkIn || '', r.lunchOut || '', r.lunchIn || '', r.checkOut || '',
+      r.status, (r as any).faceVerified ? 'SI' : 'NO',
+      r.gpsLocation?.lat ?? '', r.gpsLocation?.lng ?? ''
+    ]);
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `respaldo_lft_asistencia_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+  
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // New check-in modal state
-  const [newCheck, setNewCheck] = useState({
-    employeeId: initialEmployees[0]?.id || '',
-    type: 'Entrada' as 'Entrada' | 'Salida',
-    time: '07:02',
-    date: '2026-09-09',
-    notes: ''
+  const [employees, setEmployees] = useState(() => {
+    const data = getStoredData('employees', initialEmployees);
+    return Array.isArray(data) ? data : [];
   });
+  
+  // Escuchar cambios en localStorage (ej. cuando el Kiosko registra una checada en otra pestaña/ventana)
+  useEffect(() => {
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === 'portal_rh_attendance') {
+        setRecords(getStoredData('attendance', initialAttendance));
+      }
+      if (e.key === 'portal_rh_employees') {
+        setEmployees(getStoredData('employees', initialEmployees));
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+    
+    // También hacemos un poll cada cierto tiempo por si acaso
+    const interval = setInterval(() => {
+      setRecords(getStoredData('attendance', initialAttendance));
+      setEmployees(getStoredData('employees', initialEmployees));
+    }, 5000);
+
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      clearInterval(interval);
+    };
+  }, []);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  // KPIs basados en la fecha seleccionada y generación de faltas virtuales
+  const dateRecords = useMemo(() => {
+    const existing = records.filter(r => !selectedDate || r.date === selectedDate);
+    
+    if (!selectedDate) return existing;
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    const isPast = selectedDate < todayStr;
+    const isToday = selectedDate === todayStr;
+    
+    const now = new Date();
+    const currentMins = now.getHours() * 60 + now.getMinutes();
+
+    // Encontrar empleados activos que no tienen checada en esta fecha
+    const missingRecords: AttendanceRecord[] = [];
+    employees.forEach((emp: any) => {
+      if (emp.status !== 'Activo') return;
+      const hasCheckedIn = existing.some(r => r.employeeId === emp.id);
+      
+      if (!hasCheckedIn) {
+        let isFalta = false;
+        
+        if (isPast) {
+          isFalta = true; // Si es un día pasado y no checó, es falta
+        } else if (isToday) {
+          const shiftMatch = emp.shift?.match(/\((\d{2}:\d{2})/);
+          const shiftStart = shiftMatch ? shiftMatch[1] : '07:00';
+          const [sh, sm] = shiftStart.split(':').map(Number);
+          const shiftMins = sh * 60 + sm;
+          
+          if (currentMins - shiftMins > 30) {
+            isFalta = true; // Si es hoy y pasaron >30 mins de su entrada, es falta
+          }
+        }
+
+        if (isFalta) {
+          missingRecords.push({
+            id: `VIRTUAL-${emp.id}-${selectedDate}`,
+            employeeId: emp.id,
+            employeeName: emp.name,
+            department: emp.department,
+            date: selectedDate,
+            checkIn: '--:--',
+            checkOut: '--:--',
+            status: 'Falta',
+            shift: emp.shift?.split(' ')[0] || 'Diurno',
+            workHours: 0,
+            overtimeHours: 0,
+            notes: 'No se registró checada'
+          });
+        }
+      }
+    });
+
+    return [...existing, ...missingRecords];
+  }, [records, selectedDate, employees]);
+
   const filteredRecords = useMemo(() => {
-    return records.filter(r => {
+    return dateRecords.filter(r => {
       const matchSearch = `${r.employeeName} ${r.employeeId} ${r.department}`.toLowerCase().includes(searchTerm.toLowerCase());
       const matchDept = selectedDept === 'Todos' || r.department === selectedDept;
       const matchStatus = selectedStatus === 'Todos' || r.status === selectedStatus;
-      const matchDate = !selectedDate || r.date === selectedDate;
-      return matchSearch && matchDept && matchStatus && matchDate;
+      return matchSearch && matchDept && matchStatus;
     });
-  }, [records, searchTerm, selectedDept, selectedStatus, selectedDate]);
+  }, [dateRecords, searchTerm, selectedDept, selectedStatus]);
 
-  // KPIs
-  const totalEmployees = initialEmployees.length;
-  const onTimeCount = records.filter(r => r.status === 'A Tiempo').length;
-  const lateCount = records.filter(r => r.status.includes('Retardo')).length;
-  const absentCount = records.filter(r => r.status === 'Falta').length;
+  const totalEmployees = employees.filter((e: any) => e.status === 'Activo').length;
+  const onTimeCount = dateRecords.filter(r => r?.status === 'A Tiempo').length;
+  const lateCount = dateRecords.filter(r => r?.status?.includes('Retardo')).length;
+  const absentCount = dateRecords.filter(r => r?.status === 'Falta').length;
   const punctualityRate = Math.round((onTimeCount / (totalEmployees || 1)) * 100);
-
-  const handleRegisterCheck = (e: React.FormEvent) => {
-    e.preventDefault();
-    const emp = initialEmployees.find(e => e.id === newCheck.employeeId);
-    if (!emp) return;
-
-    // Check if record exists for date
-    const existingIndex = records.findIndex(r => r.employeeId === newCheck.employeeId && r.date === newCheck.date);
-    let updatedRecords = [...records];
-
-    if (existingIndex >= 0) {
-      const existing = updatedRecords[existingIndex];
-      if (newCheck.type === 'Salida') {
-        existing.checkOut = newCheck.time;
-        // calculate hours approximate
-        existing.workHours = 8.0;
-        if (newCheck.notes) existing.notes = newCheck.notes;
-      } else {
-        existing.checkIn = newCheck.time;
-      }
-      updatedRecords[existingIndex] = existing;
-    } else {
-      // New row
-      const isLate = newCheck.time > '07:10';
-      const newRec: AttendanceRecord = {
-        id: `ATT-${Date.now()}`,
-        employeeId: emp.id,
-        employeeName: emp.name,
-        department: emp.department,
-        date: newCheck.date,
-        checkIn: newCheck.time,
-        checkOut: '--:--',
-        status: isLate ? 'Retardo Leve' : 'A Tiempo',
-        shift: emp.shift.split(' ')[0] || 'Matutino',
-        workHours: 8.0,
-        overtimeHours: 0,
-        notes: newCheck.notes || undefined
-      };
-      updatedRecords.unshift(newRec);
-    }
-
-    setRecords(updatedRecords);
-    saveStoredData('attendance', updatedRecords);
-    setIsModalOpen(false);
-    showToast(`Checada de ${emp.name} registrada.`);
-    const savedRec = existingIndex >= 0 ? updatedRecords[existingIndex] : updatedRecords[0];
-    syncSaveAttendance(savedRec).then((res) => {
-      if (res.ok) {
-        showToast(`Checada sincronizada con Google Sheets.`);
-      }
-    });
-  };
+  
+  const totalOvertime = dateRecords.reduce((acc, r) => acc + (r?.overtimeHours || 0), 0);
 
   const handleExportCSV = () => {
     const headers = ['ID Empleado', 'Nombre', 'Departamento', 'Fecha', 'Entrada', 'Salida', 'Horas', 'Horas Extra', 'Estatus', 'Notas'];
@@ -169,9 +227,13 @@ export default function Attendance() {
             <Download className="w-4 h-4 mr-2 text-slate-500" />
             Exportar CSV
           </button>
-          <button onClick={() => setIsModalOpen(true)} className="btn-primary">
-            <Plus className="w-4 h-4 mr-2" />
-            Checada Manual
+          <button onClick={handleBackupLFT} className="btn-outline" title="Descarga respaldo completo para retención STPS/IMSS">
+            <ShieldCheck className="w-4 h-4 mr-2 text-emerald-600" />
+            Respaldo LFT
+          </button>
+          <button onClick={handleOpenAudit} className="btn-outline" title="Ver historial inalterable de cambios">
+            <History className="w-4 h-4 mr-2 text-indigo-600" />
+            Bitácora
           </button>
         </div>
       </div>
@@ -226,7 +288,7 @@ export default function Attendance() {
           <div>
             <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Horas Extraordinarias</p>
             <div className="flex items-baseline gap-2">
-              <h3 className="text-2xl font-bold text-slate-800">5.0 hrs</h3>
+              <h3 className="text-2xl font-bold text-slate-800">{totalOvertime.toFixed(1)} hrs</h3>
               <span className="text-xs text-blue-600 font-medium">Autorizadas hoy</span>
             </div>
           </div>
@@ -350,7 +412,7 @@ export default function Attendance() {
                     <td className="px-6 py-4 text-center">
                       {r.overtimeHours > 0 ? (
                         <span className="text-xs font-semibold px-2 py-1 rounded bg-blue-50 text-blue-700 border border-blue-200">
-                          +{r.overtimeHours}h
+                           +{r.overtimeHours}h
                         </span>
                       ) : (
                         <span className="text-xs text-slate-400">0h</span>
@@ -380,9 +442,25 @@ export default function Attendance() {
                           </span>
                         )}
                         {r.gpsLocation && (
-                          <span title={`Ubicación registrada: ${r.gpsLocation.lat.toFixed(4)}, ${r.gpsLocation.lng.toFixed(4)}`} className="p-1 bg-emerald-50 text-emerald-600 rounded cursor-help">
+                          <a
+                            href={`https://www.google.com/maps?q=${r.gpsLocation.lat},${r.gpsLocation.lng}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Ver ubicación en mapa: ${r.gpsLocation.lat.toFixed(4)}, ${r.gpsLocation.lng.toFixed(4)}`}
+                            className="p-1 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 rounded cursor-pointer transition-colors"
+                          >
                             <MapPin className="w-3.5 h-3.5" />
-                          </span>
+                          </a>
+                        )}
+                        {r.photoBase64 && (
+                          <div 
+                            className="relative group cursor-pointer"
+                            onClick={() => setSelectedPhoto(r.photoBase64 || null)}
+                          >
+                            <span title="Fotografía de auditoría" className="p-1 bg-amber-50 text-amber-600 rounded flex items-center justify-center hover:bg-amber-100 transition-colors">
+                              <Camera className="w-3.5 h-3.5" />
+                            </span>
+                          </div>
                         )}
                         <span className="text-slate-500 italic max-w-[120px] truncate ml-1">
                           {r.notes || 'Normal'}
@@ -397,116 +475,49 @@ export default function Attendance() {
         </div>
       </div>
 
-      {/* Modal: Registrar Checada Manual */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-              <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                <Clock className="w-5 h-5 text-primary" />
-                Registrar Checada en Reloj
+      {/* Photo Modal */}
+      {showAuditModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowAuditModal(false)}>
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl max-h-[80vh] flex flex-col" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <History className="w-5 h-5 text-indigo-600" />
+                Bitácora de Auditoría de Asistencia
               </h3>
-              <button 
-                onClick={() => setIsModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <button onClick={() => setShowAuditModal(false)} className="text-slate-400 hover:text-slate-600 text-sm font-semibold">Cerrar</button>
             </div>
+            <div className="overflow-y-auto flex-1 divide-y divide-slate-100">
+              {auditEntries.length === 0 ? (
+                <p className="text-sm text-slate-500 py-8 text-center">No hay modificaciones manuales registradas. Todas las checadas están intactas.</p>
+              ) : (
+                auditEntries.map(entry => (
+                  <div key={entry.id} className="py-3 text-sm">
+                    <div className="flex justify-between font-medium text-slate-800">
+                      <span>{entry.employeeName} ({entry.employeeId})</span>
+                      <span className="text-xs text-slate-400">{new Date(entry.timestamp).toLocaleString('es-MX')}</span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1">
+                      <strong>{entry.field}:</strong> {entry.oldValue || '—'} → {entry.newValue || '—'} · <em>{entry.reason}</em> (por {entry.actor})
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
-            <form onSubmit={handleRegisterCheck} className="p-6 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
-                  Colaborador
-                </label>
-                <select 
-                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
-                  value={newCheck.employeeId}
-                  onChange={(e) => setNewCheck({ ...newCheck, employeeId: e.target.value })}
-                  required
-                >
-                  {initialEmployees.map(emp => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.name} ({emp.id} - {emp.department})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
-                    Tipo de Marca
-                  </label>
-                  <select 
-                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
-                    value={newCheck.type}
-                    onChange={(e) => setNewCheck({ ...newCheck, type: e.target.value as any })}
-                  >
-                    <option value="Entrada">Entrada de Turno</option>
-                    <option value="Salida">Salida de Turno</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
-                    Hora Marcada
-                  </label>
-                  <input 
-                    type="time" 
-                    value={newCheck.time}
-                    onChange={(e) => setNewCheck({ ...newCheck, time: e.target.value })}
-                    className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
-                  Fecha
-                </label>
-                <input 
-                  type="date" 
-                  value={newCheck.date}
-                  onChange={(e) => setNewCheck({ ...newCheck, date: e.target.value })}
-                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5 uppercase tracking-wider">
-                  Justificación u Observación
-                </label>
-                <textarea 
-                  rows={2}
-                  value={newCheck.notes}
-                  onChange={(e) => setNewCheck({ ...newCheck, notes: e.target.value })}
-                  placeholder="Ej. Falla en biométrico, autorización verbal de supervisor..."
-                  className="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-primary/40 focus:bg-white"
-                />
-              </div>
-
-              <div className="pt-2 flex justify-end gap-2">
-                <button 
-                  type="button" 
-                  onClick={() => setIsModalOpen(false)}
-                  className="btn-outline"
-                >
-                  Cancelar
-                </button>
-                <button 
-                  type="submit" 
-                  className="btn-primary"
-                >
-                  Guardar Checada
-                </button>
-              </div>
-            </form>
+      {selectedPhoto && (
+        <div className="fixed inset-0 z-[100] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setSelectedPhoto(null)}>
+          <div className="bg-white rounded-2xl shadow-2xl p-2 max-w-lg w-full relative" onClick={e => e.stopPropagation()}>
+            <div className="absolute top-4 right-4 z-10 bg-black/20 rounded-full p-1 cursor-pointer hover:bg-black/40 transition-colors" onClick={() => setSelectedPhoto(null)}>
+              <X className="w-6 h-6 text-white" />
+            </div>
+            <img src={selectedPhoto} alt="Evidencia de checada ampliada" className="w-full h-auto rounded-xl object-contain bg-slate-900" />
           </div>
         </div>
       )}
     </div>
   );
 }
+
