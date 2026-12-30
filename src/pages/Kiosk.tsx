@@ -207,14 +207,30 @@ export default function Kiosk() {
     try {
       setStatus('loading');
       setMessage('Iniciando cámara facial...');
-      let stream: MediaStream;
+      let stream: MediaStream | null = null;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
         });
       } catch {
-        // Fallback genérico si la cámara no soporta facingMode/resolución ideal
-        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        } catch (fallbackErr) {
+          // Intentar con cada cámara disponible si la predeterminada está ocupada o es virtual
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const cameras = devices.filter((d) => d.kind === 'videoinput');
+          for (const cam of cameras) {
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                video: { deviceId: { exact: cam.deviceId } },
+              });
+              break;
+            } catch {
+              // Probar siguiente cámara
+            }
+          }
+          if (!stream) throw fallbackErr;
+        }
       }
       faceStreamRef.current = stream;
       if (faceVideoRef.current) {
