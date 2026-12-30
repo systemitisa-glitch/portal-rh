@@ -203,22 +203,35 @@ export default function Kiosk() {
   }, [scanMode, isFaceModelLoaded, status, employees, fillLight]);
 
   const startFaceCamera = async () => {
+    stopFaceCamera();
     try {
       setStatus('loading');
       setMessage('Iniciando cámara facial...');
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        });
+      } catch {
+        // Fallback genérico si la cámara no soporta facingMode/resolución ideal
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      }
       faceStreamRef.current = stream;
       if (faceVideoRef.current) {
         faceVideoRef.current.srcObject = stream;
       }
       setStatus('scanning');
       setMessage('Mira a la cámara para registrar tu asistencia');
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
       setStatus('error');
-      setMessage('Error al iniciar la cámara. Revisa permisos.');
+      if (err?.name === 'NotReadableError' || err?.name === 'TrackStartError') {
+        setMessage('La cámara está en uso por otra pestaña o aplicación. Ciérrala y recarga.');
+      } else if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
+        setMessage('No se detectó ninguna cámara conectada en este equipo.');
+      } else {
+        setMessage('Error al iniciar la cámara. Revisa permisos del navegador.');
+      }
     }
   };
 
