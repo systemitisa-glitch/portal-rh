@@ -1,7 +1,7 @@
 import { createContext, useContext, useState } from 'react';
 import type { ReactNode } from 'react';
 
-export type UserRole = 'admin' | 'colaborador' | null;
+export type UserRole = 'admin' | 'colaborador' | 'kiosk' | null;
 
 export interface AuthUser {
   role: UserRole;

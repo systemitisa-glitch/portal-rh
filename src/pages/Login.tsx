@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Eye, EyeOff, Shield, User, KeyRound, ArrowRight, ArrowLeft } from 'lucide-react';
+import { Eye, EyeOff, Shield, User, KeyRound, ArrowRight, ArrowLeft, ScanFace } from 'lucide-react';
 
 const SCRIPT_URL = import.meta.env.VITE_APPS_SCRIPT_URL as string;
 const ADMIN_PASS_LOCAL = 'itisa2026';
 
 export default function Login() {
   const { login } = useAuth();
-  const [mode, setMode] = useState<'choose' | 'admin' | 'colaborador' | 'forgot_1' | 'forgot_2'>('choose');
+  const [mode, setMode] = useState<'choose' | 'admin' | 'colaborador' | 'kiosk' | 'forgot_1' | 'forgot_2'>('choose');
   const [empId, setEmpId] = useState('');
   const [password, setPassword] = useState('');
   const [adminPass, setAdminPass] = useState('');
@@ -32,6 +32,11 @@ export default function Login() {
         });
         const data = await res.json();
         if (data.ok) {
+          const sheetRole = String(data.rol || '').toLowerCase();
+          if (sheetRole === 'kiosk' || sheetRole === 'checador') {
+            login({ role: 'kiosk', employeeId: data.empleado_id || empId, name: data.nombre || 'Checador' });
+            return;
+          }
           login({ role: 'admin', employeeId: data.empleado_id || 'ADMIN', name: data.nombre || 'Administrador RH' });
           return;
         }
@@ -43,6 +48,31 @@ export default function Login() {
       if (adminPass === ADMIN_PASS_LOCAL || adminPass === 'admin') {
         login({ role: 'admin', employeeId: 'ADMIN', name: 'Administrador RH' });
       } else { setError('Error de conexión. Verifica la contraseña.'); }
+    } finally { setLoading(false); }
+  };
+
+  const handleKioskLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!empId.trim() || !password.trim()) { setError('Completa todos los campos.'); return; }
+    setLoading(true); setError('');
+    try {
+      if (SCRIPT_URL && !SCRIPT_URL.includes('AQUI')) {
+        const res = await fetch(`${SCRIPT_URL}?action=login`, {
+          method: 'POST',
+          redirect: 'follow',
+          body: JSON.stringify({ action: 'login', empId: empId.trim(), password })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          login({ role: 'kiosk', employeeId: data.empleado_id || empId.trim(), name: data.nombre || 'Checador' });
+          return;
+        }
+        setError(data.error || 'Credenciales incorrectas.');
+      } else {
+        setError('Sin conexión con Google Sheets.');
+      }
+    } catch {
+      setError('Error de conexión con el servidor.');
     } finally { setLoading(false); }
   };
 
@@ -149,7 +179,40 @@ export default function Login() {
                 </div>
                 <ArrowRight className="w-4 h-4 text-slate-500 ml-auto" />
               </button>
+
+              <button onClick={() => { setMode('kiosk'); setError(''); setSuccess(''); }} className="w-full group flex items-center gap-4 p-5 rounded-2xl bg-[#1e1b4b] border border-indigo-500/30 hover:border-indigo-400/50 hover:bg-[#272363] transition-all duration-200 text-left">
+                <div className="w-12 h-12 rounded-xl bg-indigo-500/20 flex items-center justify-center shrink-0 group-hover:bg-indigo-500/30 transition-colors">
+                  <ScanFace className="w-6 h-6 text-indigo-400" />
+                </div>
+                <div>
+                  <p className="text-white font-semibold">Checador / Kiosco</p>
+                  <p className="text-slate-400 text-xs mt-0.5">Acceso único para checar asistencia</p>
+                </div>
+                <ArrowRight className="w-4 h-4 text-slate-500 ml-auto" />
+              </button>
             </div>
+          )}
+
+          {mode === 'kiosk' && (
+            <form onSubmit={handleKioskLogin} className="space-y-5">
+              <div className="flex items-center gap-3 mb-6">
+                <button type="button" onClick={() => { setMode('choose'); setError(''); }} className="text-slate-400 hover:text-white transition-colors"><ArrowLeft className="w-5 h-5" /></button>
+                <h2 className="text-lg font-semibold text-white">Acceso Solo Checador</h2>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">Usuario de Checador</label>
+                <input type="text" required value={empId} onChange={(e) => setEmpId(e.target.value)} placeholder="Ej. checador" className="w-full px-4 py-3 bg-[#0a192f] border border-indigo-500/20 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">Contraseña</label>
+                <div className="relative">
+                  <input type={showPassword ? 'text' : 'password'} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="w-full px-4 py-3 pr-11 bg-[#0a192f] border border-indigo-500/20 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-indigo-400 text-sm" />
+                  <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">{showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</button>
+                </div>
+              </div>
+              {error && <p className="text-rose-400 text-xs bg-rose-500/10 border border-rose-500/20 rounded-lg p-3">{error}</p>}
+              <button type="submit" disabled={loading} className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl transition-all duration-200 shadow-lg shadow-indigo-500/25 disabled:opacity-50 text-sm">{loading ? 'Verificando...' : 'Abrir Checador'}</button>
+            </form>
           )}
 
           {mode === 'admin' && (

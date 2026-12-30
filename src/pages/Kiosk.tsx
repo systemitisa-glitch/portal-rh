@@ -12,10 +12,11 @@ import {
   saveStoredData 
 } from '../data/mockData';
 import { syncSaveAttendance } from '../services/api';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 
 export default function Kiosk() {
-  const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   
@@ -577,9 +578,23 @@ export default function Kiosk() {
   return (
     <div className="min-h-screen bg-slate-900 flex flex-col items-center justify-center p-4">
       <div className="w-full max-w-5xl flex justify-end mb-4">
-        <Link to="/" className="text-slate-400 hover:text-white flex items-center gap-2 transition-colors">
-          <LogOut className="w-4 h-4" /> Volver al Portal RH
-        </Link>
+        {user?.role === 'admin' ? (
+          <Link to="/" className="text-slate-400 hover:text-white flex items-center gap-2 transition-colors">
+            <LogOut className="w-4 h-4" /> Volver al Portal RH
+          </Link>
+        ) : user?.role === 'kiosk' ? (
+          <button
+            type="button"
+            onClick={logout}
+            className="text-slate-400 hover:text-white flex items-center gap-2 transition-colors"
+          >
+            <LogOut className="w-4 h-4" /> Cerrar Sesión Checador
+          </button>
+        ) : (
+          <Link to="/" className="text-slate-400 hover:text-white flex items-center gap-2 transition-colors">
+            <LogOut className="w-4 h-4" /> Iniciar Sesión
+          </Link>
+        )}
       </div>
       
       <div className="max-w-5xl w-full grid grid-cols-1 md:grid-cols-5 gap-6 bg-slate-800 rounded-3xl p-6 shadow-2xl border border-slate-700">

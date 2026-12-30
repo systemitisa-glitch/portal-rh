@@ -46,6 +46,17 @@ function AppRoutes() {
     );
   }
 
+  // Kiosk role -> Only Checador
+  if (user.role === 'kiosk') {
+    return (
+      <BrowserRouter>
+        <Routes>
+          <Route path="*" element={<Kiosk />} />
+        </Routes>
+      </BrowserRouter>
+    );
+  }
+
   // Admin role -> Full portal
   return (
     <BrowserRouter>
